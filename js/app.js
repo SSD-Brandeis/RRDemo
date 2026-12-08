@@ -12,6 +12,11 @@
   addEventListener('scroll', markNav, { passive: true }); markNav();
   const nav = $('.nav'); const showNav = () => nav.classList.toggle('show', scrollY > 8);
   addEventListener('scroll', showNav, { passive: true }); showNav();
+  // the "Run on" tab sticks under the navbar (CSS); match the navbar's black while it is stuck there
+  const rail = $('.modetab-rail');
+  const navH = () => document.documentElement.style.setProperty('--nav-h', nav.offsetHeight + 'px');
+  const markStuck = () => rail.classList.toggle('stuck', nav.classList.contains('show') && rail.getBoundingClientRect().top <= nav.offsetHeight + 1);
+  addEventListener('scroll', markStuck, { passive: true }); addEventListener('resize', () => { navH(); markStuck(); }); navH(); markStuck();
 
   // ------------------------------------------------------------ horizontal steps: one pane open at a time
   const PANES = { work: $('#hs-work'), tune: $('#hs-tune'), res: $('#hs-res') };

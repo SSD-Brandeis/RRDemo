@@ -81,7 +81,7 @@
           <li><i class="lg-cell">7</i><span>Valid version</span></li>
           <li><i class="lg-cell old">7</i><span>Stale version</span></li>
           <li><i class="lg-cell tomb">&times;</i><span>Tombstone (deleted key)</span></li>
-          <li><i class="lg-cell cross">7</i><span>Invalidated by new version</span></li>
+          <li><i class="lg-cell cross">7</i><span>Dropped during merge</span></li>
           <li><i class="lg-cell rr">7</i><span>Written by range query</span></li>
           <li><i class="lg-band"></i><span>Query range</span></li>
         </ul>
@@ -112,7 +112,9 @@
 
 <!-- ============================== IN ACTION ============================== -->
 <section class="section action" id="action">
-  <div class="modetab" role="group" aria-label="Run on"><span>Run on</span><div class="seg"><button type="button" data-mode="sim" aria-pressed="true">Simulator</button><button type="button" data-mode="real" aria-pressed="false">Real RocksDB</button></div></div>
+  <div class="modetab-rail">
+    <div class="modetab" role="group" aria-label="Run on"><span>Run on</span><div class="seg"><button type="button" data-mode="sim" aria-pressed="true">Simulator</button><button type="button" data-mode="real" aria-pressed="false">Real RocksDB</button></div></div>
+  </div>
   <div class="wrap">
    <div class="inaction">
     <aside class="vrail-col">

@@ -405,6 +405,11 @@ input[type=range] { accent-color: var(--dark); width: 100%; }
 .advice .btn { align-self: center; }
 /* "Run on" switch: a tab hanging from the dark band above, on the right */
 .section.action { position: relative; }
+/* The "Run on" tab hangs from the dark band, then sticks under the navbar while the section scrolls:
+   a zero-height sticky rail at the very top of the section (cancelling its 120px top padding) holds it. */
+.modetab-rail { position: sticky; top: var(--nav-h, 76px); height: 0; margin: -120px 0 120px; z-index: 20; }
+.modetab { transition: background-color .2s; }
+.modetab-rail.stuck .modetab { background: #000; }
 .modetab { position: absolute; top: 0; right: max(40px, calc((100% - 2400px) / 2 + 40px)); z-index: 2; display: flex; align-items: center; gap: 14px;
   background: var(--hero); color: #f0f0f0; padding: 10px 14px 14px 20px; border-radius: 0 0 12px 12px; font: italic 17px var(--serif); }
 .modetab .seg { border-color: rgba(255, 255, 255, .55); border-radius: 6px; }
