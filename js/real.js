@@ -4,7 +4,7 @@
 window.RRReal = (function () {
   'use strict';
   const RR = window.RR;
-  const { $, $$, esc, COLORS, fmtB, fmtN, lineChart, drawTree } = RR;
+  const { $, $$, esc, COLORS, fmtB, fmtN, lineChart, chartSkeleton, drawTree } = RR;
   const KINDS = ['rocksdb', 'rangereduce'];
   const NAME = { rocksdb: 'RocksDB', rangereduce: RR.DEMO.name };
   const K = 10000;                                   // x resolution of the tree drawings
@@ -178,7 +178,6 @@ window.RRReal = (function () {
   function pctl(a, n, p) { if (!n) return 0; const b = a.slice(0, n).sort((x, y) => x - y); return b[Math.min(n - 1, Math.floor(p * (n - 1) + 0.5))]; }
   function thin(pts, max) { if (pts.length <= max) return pts; const out = [], step = pts.length / max; for (let i = 0; i < max; i++) out.push(pts[Math.floor(i * step)]); out.push(pts[pts.length - 1]); return out; }
   function rolling(xs, ys, n, w) { const out = []; let s = 0; for (let i = 0; i < n; i++) { s += ys[i]; if (i >= w) s -= ys[i - w]; if (i >= w - 1) out.push([xs[i], s / w]); } return out; }
-  const xf = v => Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(Math.abs(v) >= 1e7 ? 0 : 1) + 'M' : Math.abs(v) >= 1000 ? (v / 1000).toFixed(Math.abs(v) >= 10000 ? 0 : 1) + 'k' : fmtN(v);
   const msf = v => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + ' ms';
   const secf = ms => ms >= 60000 ? `${Math.floor(ms / 60000)} min ${Math.round(ms % 60000 / 1000)} s` : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + ' s';
 
@@ -222,24 +221,27 @@ window.RRReal = (function () {
         return `<tr><td>${esc(label)}</td>${M.map((m, i) => `<td class="${key && !tie && best !== null && vals[i] === best && done[0] > 0 ? 'win' : ''}">${esc(f(m, KINDS[i]))}</td>`).join('')}</tr>`;
       }).join('') + '</tbody>';
 
-    // plots
+    // plots: placeholders while the run is going, the real thing once it's done
+    const nb = $('#r-cards-note');
+    if (V.live) { $$('.cards.real-only .chart').forEach(chartSkeleton); if (nb) nb.textContent = 'The plots appear when both engines finish.'; return; }
     const series = fn => KINDS.map((k, i) => ({ kind: k, name: NAME[k], pts: fn(vs[i], k) }));
     const rqX = (v) => run.rqOps.slice(0, v.nrq).map(o => o - L0);
     const w = Math.max(5, Math.round(nrqAll / 40));
-    const common = { xfmt: xf, xlabel: 'Workload operations', legend: false };
-    lineChart($('#r-lat'), Object.assign({ series: series(v => thin(rolling(rqX(v), v.e.rq.us.map(u => u / 1000), v.nrq, w), 300)), yfmt: (x, t) => msf(x), label: `Range query latency, rolling mean of ${w} queries` }, common));
+    if (nb) nb.textContent = `Latency and entries read are rolling means over ${w} range queries (RQs). The latency CDF stops at the 99th percentile.`;
+    const common = { xfmt: v => `${fmtN(Math.round(v))} operations`, xlabel: 'Operations', xkind: 'count', legend: false };
+    lineChart($('#r-lat'), Object.assign({ series: series(v => thin(rolling(rqX(v), v.e.rq.us.map(u => u / 1000), v.nrq, w), 300)), yfmt: x => msf(x), ylabel: 'RQ latency', yunit: 'ms', label: `Range query latency, rolling mean of ${w} queries` }, common));
     lineChart($('#r-cdf'), { series: series(v => { const n = v.nrq; if (!n) return []; const b = v.e.rq.us.slice(0, n).sort((x, y) => x - y), top = Math.floor((n - 1) * 0.99); const pts = []; const step = Math.max(1, Math.floor(top / 200)); for (let i = 0; i <= top; i += step) pts.push([b[i] / 1000, (i + 1) / n]); pts.push([b[top] / 1000, (top + 1) / n]); return pts; }),
-      yfmt: (x, t) => t ? (x * 100).toFixed(0) + '% of queries' : x.toFixed(1), xfmt: x => msf(x), xlabel: 'Latency, up to the 99th percentile', legend: false, label: 'Range query latency CDF' });
-    lineChart($('#r-read'), Object.assign({ series: series(v => thin(rolling(rqX(v), v.e.rq.read, v.nrq, w), 300)), yfmt: (x, t) => t ? fmtN(x) + ' entries' : xf(x), label: `Entries read per range query, rolling mean of ${w} queries` }, common));
-    lineChart($('#r-waste'), Object.assign({ series: series(v => { const out = []; let s = 0; const xs = rqX(v); for (let i = 0; i < v.nrq; i++) { s += (v.e.rq.read[i] - v.e.rq.ret[i]) * E; out.push([xs[i], s]); } return thin(out, 300); }), yfmt: fmtB, bytes: true, label: 'Stale data read by range queries, cumulative' }, common));
+      yfmt: x => (x * 100).toFixed(0) + '% of queries', ytick: x => String(+(x * 100).toFixed(4)), ylabel: 'RQs at or below', yunit: '%', xfmt: x => msf(x), xlabel: 'RQ latency', xunit: 'ms', legend: false, label: 'Range query latency CDF, up to the 99th percentile' });
+    lineChart($('#r-read'), Object.assign({ series: series(v => thin(rolling(rqX(v), v.e.rq.read, v.nrq, w), 300)), yfmt: x => fmtN(x) + ' entries', ylabel: 'Entries read per RQ', ykind: 'count', label: `Entries read per range query, rolling mean of ${w} queries` }, common));
+    lineChart($('#r-waste'), Object.assign({ series: series(v => { const out = []; let s = 0; const xs = rqX(v); for (let i = 0; i < v.nrq; i++) { s += (v.e.rq.read[i] - v.e.rq.ret[i]) * E; out.push([xs[i], s]); } return thin(out, 300); }), yfmt: fmtB, bytes: true, ylabel: 'Stale data read by RQs', label: 'Stale data read by range queries, cumulative' }, common));
     const samp = (v, fn) => { const s = v.e.samples, pts = []; for (let i = 0; i <= v.si; i++) if (s.op[i] >= L0) pts.push([s.op[i] - L0, fn(s, i)]); if (v.fin && v.e.end) pts.push([work, fn(Object.fromEntries(Object.keys(s).map(f => [f, [v.e.end[f]]])), 0)]); return pts; };
-    lineChart($('#r-debt'), Object.assign({ series: series(v => samp(v, (s, i) => s.debt[i])), yfmt: fmtB, bytes: true, label: 'Compaction debt: data above the last level' }, common));
+    lineChart($('#r-debt'), Object.assign({ series: series(v => samp(v, (s, i) => s.debt[i])), yfmt: fmtB, bytes: true, ylabel: 'Compaction debt', label: 'Compaction debt: data above the last level' }, common));
     const saPts = series(v => samp(v, (s, i) => s.sa[i]));
     let saMin = Infinity; for (const s of saPts) for (const p of s.pts) if (p[1] > 0) saMin = Math.min(saMin, p[1]);
-    lineChart($('#r-sa'), Object.assign({ series: saPts, yfmt: (x, t) => t ? x.toFixed(3) : x.toFixed(2), ymin: isFinite(saMin) ? Math.max(0, Math.floor(saMin * 10) / 10 - 0.1) : 1, label: 'Space amplification' }, common));
-    lineChart($('#r-writes'), Object.assign({ series: series(v => samp(v, (s, i) => s.cw[i] + s.fw[i] + s.rrw[i])), yfmt: fmtB, bytes: true, label: 'Data written by flushes, compactions and range queries, cumulative' }, common));
-    lineChart($('#r-tput'), Object.assign({ series: series(v => { const s = v.e.samples, pts = []; for (let i = 1; i <= v.si; i++) { if (s.op[i] < L0) continue; const dt = s.t[i] - s.t[i - 1]; if (dt > 0) pts.push([s.op[i] - L0, (s.op[i] - s.op[i - 1]) / dt * 1000]); } const sm = []; for (let i = 0; i < pts.length; i++) { const a = pts.slice(Math.max(0, i - 2), i + 1); sm.push([pts[i][0], a.reduce((x, p) => x + p[1], 0) / a.length]); } return sm; }), yfmt: (x, t) => t ? fmtN(x) + ' ops/s' : xf(x), label: 'Throughput, operations per second' }, common));
-    lineChart($('#r-files'), Object.assign({ series: series(v => samp(v, (s, i) => s.files[i])), yfmt: (x, t) => t ? fmtN(x) + ' files' : fmtN(x), label: 'Files on disk' }, common));
+    lineChart($('#r-sa'), Object.assign({ series: saPts, yfmt: x => x.toFixed(3), ylabel: 'Space amplification', ymin: isFinite(saMin) ? Math.max(0, Math.floor(saMin * 10) / 10 - 0.1) : 1, label: 'Space amplification' }, common));
+    lineChart($('#r-writes'), Object.assign({ series: series(v => samp(v, (s, i) => s.cw[i] + s.fw[i] + s.rrw[i])), yfmt: fmtB, bytes: true, ylabel: 'Data written', label: 'Data written by flushes, compactions and range queries, cumulative' }, common));
+    lineChart($('#r-tput'), Object.assign({ series: series(v => { const s = v.e.samples, pts = []; for (let i = 1; i <= v.si; i++) { if (s.op[i] < L0) continue; const dt = s.t[i] - s.t[i - 1]; if (dt > 0) pts.push([s.op[i] - L0, (s.op[i] - s.op[i - 1]) / dt * 1000]); } const sm = []; for (let i = 0; i < pts.length; i++) { const a = pts.slice(Math.max(0, i - 2), i + 1); sm.push([pts[i][0], a.reduce((x, p) => x + p[1], 0) / a.length]); } return sm; }), yfmt: x => fmtN(x) + ' ops/s', ylabel: 'Throughput', ykind: 'count', yunit: 'ops/s', label: 'Throughput, operations per second' }, common));
+    lineChart($('#r-files'), Object.assign({ series: series(v => samp(v, (s, i) => s.files[i])), yfmt: x => fmtN(x) + ' files', ylabel: 'Files on disk', label: 'Files on disk' }, common));
   }
 
   function note() {

@@ -113,8 +113,20 @@ window.RR = (function () {
     return `<circle cx="${x}" cy="${y}" r="${s}" fill="#fff" stroke="${color}" stroke-width="1.5"/>`;
   }
   /** cfg: {series:[{kind,name,pts:[[x,y]]}], yfmt, xfmt, xlabel, ylabel, bytes, ymin, xmin, xticks, label} */
+  /** A divisor and unit name for an axis: bytes scale by 1024 (B … TB), counts by thousands (k) or
+      millions (M), optionally of a unit, e.g. "k ops/s"; anything else is unscaled. */
+  function axisScale(max, kind, unit) {
+    if (kind === 'bytes') { const U = ['B', 'KB', 'MB', 'GB', 'TB']; let u = 1, i = 0; while (max / u >= 1024 && i < U.length - 1) { u *= 1024; i++; } return [u, U[i]]; }
+    if (kind === 'count') { if (max >= 1e6) return [1e6, unit ? 'M ' + unit : 'M']; if (max >= 1e4) return [1e3, unit ? 'k ' + unit : 'k']; }
+    return [1, unit || ''];
+  }
+  const tickNum = v => String(+v.toFixed(6));
+  /** Charts: with ylabel/xlabel, ticks are plain numbers and the unit goes in the axis label,
+      "Label (unit)". ykind/xkind 'bytes' or 'count' pick the unit; yunit/xunit name it otherwise.
+      yfmt/xfmt still format values (with units) in the hover tooltip. */
   function lineChart(el, cfg) {
     el._cfg = cfg;
+    if (el.classList.contains('skeleton')) { el.classList.remove('skeleton'); el.innerHTML = ''; }
     if (!el._init) {
       el._init = true; new ResizeObserver(() => renderLine(el)).observe(el);
       el.addEventListener('pointermove', ev => hoverLine(el, ev));
@@ -123,21 +135,29 @@ window.RR = (function () {
     renderLine(el);
   }
   function renderLine(el) {
-    const c = el._cfg; if (!c) return; const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
-    const narrow = W < 380; const ml = c.ylabel ? 74 : 60, mr = 12, mt = c.legend === false ? 12 : 36, mb = c.xlabel ? 48 : 30; const pw = W - ml - mr, ph = H - mt - mb;
+    const c = el._cfg; if (!c || el.classList.contains('skeleton')) return; const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
+    const narrow = W < 380; const ml = c.ylabel ? 64 : 60, mr = 12, mt = c.legend === false ? 12 : 36, mb = c.xlabel ? 48 : 30; const pw = W - ml - mr, ph = H - mt - mb;
     let xmax = 0, ymax = 0; const ymin = c.ymin || 0, xmin = c.xmin || 0;
     for (const s of c.series) for (const p of s.pts) { if (p[0] > xmax) xmax = p[0]; if (p[1] > ymax) ymax = p[1]; }
     if (ymax <= ymin) ymax = ymin + 1;
-    let yt; if (c.bytes) { let u = 1; while (ymax / u >= 1024) u *= 1024; yt = niceTicks(ymax / u, 4).map(v => v * u); } else yt = niceTicks(ymax - ymin, 4).map(v => v + ymin);
+    const ykind = c.ykind || (c.bytes ? 'bytes' : ''), [yu, yun] = axisScale(ymax - ymin, ykind, c.yunit);
+    let yt = niceTicks((ymax - ymin) / yu, 4).map(v => v * yu + ymin);
+    if (ymin && yt.length > 1) {   // a non-zero floor: ticks on round values above it (1.0, 1.2, …), not floor + k·step
+      const st = yt[1] - yt[0]; yt = [];
+      for (let v = Math.ceil(ymin / st - 1e-9) * st; v <= ymax * 1.0001; v += st) yt.push(+v.toFixed(10));
+    }
+    const ytick = v => c.ytick ? c.ytick(v) : c.ylabel ? tickNum(v / yu) : c.yfmt(v);
     const ytop = Math.max(ymax * 1.04, yt[yt.length - 1]);
     const xs = v => ml + (xmax > xmin ? (v - xmin) / (xmax - xmin) * pw : 0), ys = v => mt + ph - (v - ymin) / (ytop - ymin) * ph;
     el._geo = { xs, ml, pw, xmax, xmin };
     let g = `<rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="none" stroke="#1a1a1a" stroke-width="1"/>`;
-    for (const v of yt) { const y = ys(v); if (y < mt - 0.5) continue; g += `<line x1="${ml - 4}" x2="${ml}" y1="${y}" y2="${y}" stroke="#1a1a1a"/><text x="${ml - 7}" y="${y + 5}" text-anchor="end">${esc(c.yfmt(v))}</text>`; }
-    const xt = c.xticks || niceTicks(xmax, narrow ? 2 : 4).filter(v => v >= xmin);
-    for (const v of xt) { const x = xs(v); g += `<line x1="${x}" x2="${x}" y1="${mt + ph}" y2="${mt + ph + 4}" stroke="#1a1a1a"/><text x="${x}" y="${mt + ph + 20}" text-anchor="middle">${esc(c.xfmt(v))}</text>`; }
-    if (c.xlabel) g += `<text x="${ml + pw / 2}" y="${H - 6}" text-anchor="middle">${esc(c.xlabel)}</text>`;
-    if (c.ylabel) g += `<text transform="translate(16 ${mt + ph / 2}) rotate(-90)" text-anchor="middle">${esc(c.ylabel)}</text>`;
+    for (const v of yt) { const y = ys(v); if (y < mt - 0.5) continue; g += `<line x1="${ml - 4}" x2="${ml}" y1="${y}" y2="${y}" stroke="#1a1a1a"/><text x="${ml - 7}" y="${y + 5}" text-anchor="end">${esc(ytick(v))}</text>`; }
+    const [xu, xun] = axisScale(xmax, c.xkind || '', c.xunit);
+    const xt = c.xticks || niceTicks(xmax / xu, narrow ? 2 : 4).map(v => v * xu).filter(v => v >= xmin);
+    const xtick = v => c.xtick ? c.xtick(v) : (c.xkind || c.xunit) ? tickNum(v / xu) : c.xfmt(v);
+    for (const v of xt) { const x = xs(v); g += `<line x1="${x}" x2="${x}" y1="${mt + ph}" y2="${mt + ph + 4}" stroke="#1a1a1a"/><text x="${x}" y="${mt + ph + 20}" text-anchor="middle">${esc(xtick(v))}</text>`; }
+    if (c.xlabel) g += `<text x="${ml + pw / 2}" y="${H - 6}" text-anchor="middle">${esc(c.xlabel + (xun ? ` (${xun})` : ''))}</text>`;
+    if (c.ylabel) g += `<text transform="translate(15 ${mt + ph / 2}) rotate(-90)" text-anchor="middle">${esc(c.ylabel + (yun ? ` (${yun})` : ''))}</text>`;
     g += `<clipPath id="clip-${el.id}"><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}"/></clipPath>`;
     for (const s of c.series) {
       if (!s.pts.length) continue; const col = COLORS[s.kind];
@@ -167,6 +187,13 @@ window.RR = (function () {
     if (bx == null) return; lines.unshift(c.xfmt(bx, true));
     const xh = el.querySelector('.xh'); if (xh) { xh.setAttribute('x1', G.xs(bx)); xh.setAttribute('x2', G.xs(bx)); xh.setAttribute('opacity', 1); }
     showTip(lines.join('\n'), ev.clientX, ev.clientY);
+  }
+
+  /** Loading placeholder for a chart while a run is still going: grey blocks with a sweep. */
+  function chartSkeleton(el) {
+    if (el.classList.contains('skeleton')) return;
+    el.classList.add('skeleton'); hideTip();
+    el.innerHTML = '<div class="sk" aria-hidden="true"><i class="sk-y"></i><i class="sk-plot"></i><i class="sk-x"></i></div>';
   }
 
   /** A shared legend for a grid of charts: the paper's line style and marker for each engine. */
@@ -215,5 +242,5 @@ window.RR = (function () {
     return 'Did not merge: the qualifying levels are not adjacent.';
   }
 
-  return { S, DEMO, COLORS, DASH, MARK, ENTRY, $, $$, esc, reduceMotion, fmtB, fmtMs, fmtN, fmtPct, keyPct, showTip, hideTip, drawTree, wireTreeTips, lineChart, legendHTML, runIncremental, applyOp, explain };
+  return { S, DEMO, COLORS, DASH, MARK, ENTRY, $, $$, esc, reduceMotion, fmtB, fmtMs, fmtN, fmtPct, keyPct, showTip, hideTip, drawTree, wireTreeTips, lineChart, chartSkeleton, legendHTML, runIncremental, applyOp, explain };
 })();

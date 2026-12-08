@@ -142,10 +142,10 @@
     $('#w-stats').innerHTML = `<caption>After ${fmtN(W.done - W.loadN)} of ${fmtN(work)} workload operations (the initial load is not counted). Lower value in bold.</caption><thead><tr><th></th>${W.kinds.map(k => `<th>${sw(k)}${esc(LABEL(k))}</th>`).join('')}</tr></thead><tbody>` +
       F.map(([l, key, f]) => { const v = M.map(m => m[key]); const best = Math.min(...v); const tie = v.every(x => x === v[0]); return `<tr><td>${l}</td>${v.map(x => `<td class="${!tie && x === best ? 'win' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
     const ser = key => W.kinds.map(k => ({ kind: k, name: LABEL(k), pts: W.samples.map(s => [s.op - W.loadN, s[k][key]]) }));
-    const xf = v => v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : fmtN(v);
-    lineChart($('#p-waste'), { series: ser('waste'), yfmt: fmtB, bytes: true, xfmt: xf, xlabel: 'Workload operations', legend: false, label: 'Stale data read by range queries' });
-    lineChart($('#p-debt'), { series: ser('debt'), yfmt: fmtB, bytes: true, xfmt: xf, xlabel: 'Workload operations', legend: false, label: 'Compaction debt' });
-    lineChart($('#p-sa'), { series: ser('sa'), yfmt: (v, t) => t ? v.toFixed(3) : v.toFixed(2), xfmt: xf, xlabel: 'Workload operations', ymin: 1, legend: false, label: 'Space amplification' });
+    const ax = { xfmt: v => `${fmtN(Math.round(v))} operations`, xlabel: 'Operations', xkind: 'count', legend: false };
+    lineChart($('#p-waste'), Object.assign({ series: ser('waste'), yfmt: fmtB, bytes: true, ylabel: 'Stale data read by RQs', label: 'Stale data read by range queries' }, ax));
+    lineChart($('#p-debt'), Object.assign({ series: ser('debt'), yfmt: fmtB, bytes: true, ylabel: 'Compaction debt', label: 'Compaction debt' }, ax));
+    lineChart($('#p-sa'), Object.assign({ series: ser('sa'), yfmt: v => v.toFixed(3), ymin: 1, ylabel: 'Space amplification', label: 'Space amplification' }, ax));
   }
   function wPlay() { if (W.done >= W.total) return; W.playing = true; W.last = 0; stepState(); }
   function wPause() { W.playing = false; stepState(); }

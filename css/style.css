@@ -387,3 +387,18 @@ input[type=range] { accent-color: var(--dark); width: 100%; }
 .res-stats .booktabs { font-size: 16px; line-height: 1.3; }
 .res-stats .booktabs td { padding: 3px 10px; }
 .res-stats .booktabs th { padding: 5px 10px; }
+/* Charts: no titles (the y-axis says what is plotted), so a little taller */
+.card { padding: 10px 10px 4px; }
+.card .chart { height: 250px; }
+.cards-note { font-size: 15px; color: var(--muted); margin: 10px 0 0; }
+/* Loading placeholder while a live run is going */
+.chart.skeleton .sk { position: absolute; inset: 0; }
+.sk i { position: absolute; display: block; overflow: hidden; background: #eceff3; border-radius: 6px; }
+.sk .sk-plot { left: 64px; right: 12px; top: 12px; bottom: 48px; }
+.sk .sk-y { left: 10px; width: 12px; top: 28%; bottom: 40%; }
+.sk .sk-x { left: 34%; right: 30%; bottom: 10px; height: 12px; }
+.sk i::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, rgba(255,255,255,0) 0, rgba(255,255,255,.8) 50%, rgba(255,255,255,0) 100%);
+  animation: sk-sweep 1.5s ease-in-out infinite; }
+@keyframes sk-sweep { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .sk i::after { animation: none; } }
