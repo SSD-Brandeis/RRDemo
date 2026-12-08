@@ -489,7 +489,7 @@ input[type=range] { accent-color: var(--dark); width: 100%; }
 /* Results: the table is the first cell of the plot grid (two full rows of three in the simulator;
    in real runs the longer table spans two rows) */
 .res-cards { margin-top: 4px; }
-.res-cards .tcard { padding: 8px 12px 10px; }
+.res-cards .tcard { padding: 8px 12px 10px; display: flex; flex-direction: column; justify-content: center; }
 .res-cards .tcard .res-stats { margin: 0; }
 .res-cards .booktabs { font-size: 14.5px; line-height: 1.25; }
 .res-cards .booktabs td { padding: 3px 6px; }
