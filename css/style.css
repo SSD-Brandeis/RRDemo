@@ -72,7 +72,7 @@ button, select, input { font: inherit; color: inherit; }
 .section.overview { padding: 84px 0 96px; }
 .section.action { background: #fff; min-height: calc(100vh - 76px); min-height: calc(100svh - 76px); padding: 120px 0 160px; }
 
-.section.action > .wrap { max-width: none; padding: 0 48px; }  /* this section uses the full screen width */
+.section.action > .wrap { max-width: none; padding: 0 clamp(32px, 7vw, 140px); }  /* full width, with room at the sides */
 
 .section h2 { font-size: 40px; font-weight: 300; text-align: center; }
 .overview p + p { margin-top: 1em; }
@@ -380,3 +380,5 @@ input[type=range] { accent-color: var(--dark); width: 100%; }
 .real-note.warn { color: var(--ink); }
 .real-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .mb-status code, .real-note code { font-size: .86em; }
+.mb-eng { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font: italic 15.5px var(--serif); }
+.mb-eng select { font: 400 15px var(--sans, inherit); font-style: normal; color: var(--ink); border: 1px solid var(--line); background: #fff; padding: 5px 8px; }

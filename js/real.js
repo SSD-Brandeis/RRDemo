@@ -92,9 +92,9 @@ window.RRReal = (function () {
   }
   function progress() {
     const run = V.run; if (!run || !run.total_ops) return 0;
+    if (V.live) return Math.min(1, (cursorOf('rocksdb') + cursorOf('rangereduce')) / (2 * run.total_ops));   // load included
     const work = Math.max(1, run.total_ops - run.load_ops);
-    const f = k => Math.max(0, Math.min(1, (cursorOf(k) - run.load_ops) / work));
-    return V.live ? (f('rocksdb') + f('rangereduce')) / 2 : f('rocksdb');
+    return Math.max(0, Math.min(1, (cursorOf('rocksdb') - run.load_ops) / work));
   }
 
   // ------------------------------------------------------------ start a run: recorded, or live on the server
@@ -103,7 +103,7 @@ window.RRReal = (function () {
     opts = opts || {};
     const st = settingsOf(p);
     V.empty = null; V.error = null;
-    if (S.api && !opts.preferRecorded) return startLive(st, opts.label);
+    if (S.api && !opts.preferRecorded) return startLive(st, opts.label, opts.sequential);
     const rec = opts.pick ? runById(opts.pick) : (st.workload.spec ? null : findRecorded(st));
     if (!rec) { V.run = null; V.empty = st.workload.spec ? 'spec' : 'nomatch'; changed(); return false; }
     V.status = 'Loading the recorded run…'; changed();
@@ -113,15 +113,16 @@ window.RRReal = (function () {
     V.cur = V.run.load_ops; V.rate = Math.max(1, (V.run.total_ops - V.run.load_ops) / 24); V.status = '';
     play(); return true;
   }
-  async function startLive(st, label) {
+  async function startLive(st, label, sequential) {
     V.status = 'Starting…'; changed();
     let r, j;
-    try { r = await fetch(S.api + '/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: st, label }) }); j = await r.json(); }
+    const body = { settings: st, label }; if (typeof sequential === 'boolean') body.sequential = sequential;
+    try { r = await fetch(S.api + '/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); j = await r.json(); }
     catch (e) { V.error = 'Lost the local server. Is it still running?'; await probe(); changed(); return false; }
     if (!r.ok) { V.error = j.error || 'The server refused the run.'; changed(); return false; }
     V.run = { id: j.id, label: label || '', settings: st, total_ops: 0, load_ops: 0, rqs: [], rqOps: [], entry_bytes: st.lsm.entry_size, engines: { rocksdb: emptyEngine(), rangereduce: emptyEngine() }, levelList: [], created: new Date().toISOString(), machine: { os: 'this machine' } };
     for (const k of KINDS) V.run.engines[k].rqFiles = {};
-    V.src = 'live'; V.live = true; V.playing = true;
+    V.src = 'live'; V.live = true; V.playing = true; V.sequential = !!j.sequential;
     const es = new EventSource(S.api + '/api/events?id=' + encodeURIComponent(j.id)); V.es = es;
     const on = (name, fn) => es.addEventListener(name, ev => { fn(JSON.parse(ev.data)); changed(); });
     on('status', d => { V.status = d.text; });
@@ -232,7 +233,8 @@ window.RRReal = (function () {
       ['Time', m => secf(m.t), null],
     ];
     const done = vs.map(v => Math.max(0, v.c - L0));
-    const cap = V.live ? `Live on this machine. ${KINDS.map((k, i) => `${NAME[k]}: ${fmtN(Math.min(done[i], work))} of ${fmtN(work)} operations`).join('; ')}.`
+    const where = (v, k) => !v.e.samples.op.length ? 'waiting to start' : v.c < L0 ? `loading the data, ${fmtN(v.c)} of ${fmtN(L0)} inserts` : v.fin ? 'finished' : `${fmtN(v.c - L0)} of ${fmtN(work)} workload operations`;
+    const cap = V.live ? `Live on this machine. ${KINDS.map((k, i) => `${NAME[k]}: ${where(vs[i], k)}`).join('; ')}. The numbers cover the workload after the initial load.`
       : `After ${fmtN(Math.min(done[0], work))} of ${fmtN(work)} workload operations (the initial load is not counted). Lower value in bold.`;
     $('#w-stats').innerHTML = `<caption>${esc(cap)}</caption><thead><tr><th></th>${KINDS.map(k => `<th>${sw(k)}${esc(NAME[k])}</th>`).join('')}</tr></thead><tbody>` +
       rows.map(([label, f, key]) => {
@@ -264,7 +266,12 @@ window.RRReal = (function () {
     const el = $('#real-note'); if (!el) return;
     const run = V.run;
     if (V.error) { el.className = 'real-note warn'; el.innerHTML = esc(V.error); return; }
-    if (V.live) { el.className = 'real-note'; el.innerHTML = `<b>Running live on this machine.</b> ${esc(V.status || '')}${S.health && !S.health.sequential ? ' Both engines run at the same time, so their latencies include contention.' : ''}`; return; }
+    if (V.live) {
+      const st = (V.status || '').replace(/\.$/, '');
+      el.className = 'real-note';
+      el.innerHTML = `<b>Running live on this machine.</b> ${st ? esc(st) + '. ' : ''}${V.sequential ? 'The engines run one after the other, so neither slows the other down.' : 'Both engines run at the same time and share the machine, so their latencies and throughput include contention.'}`;
+      return;
+    }
     if (!run) { el.className = 'real-note'; el.textContent = V.status || ''; return; }
     const when = run.created ? new Date(run.created).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
     const how = run.mode === 'side by side' ? 'Both engines ran at the same time on the same workload.' : 'Both engines ran the same tectonic workload, one after the other.';

@@ -125,6 +125,7 @@
       <span class="mb-l">Run on</span>
       <div class="seg" role="group" aria-label="Run on"><button type="button" data-mode="sim" aria-pressed="true">Simulator</button><button type="button" data-mode="real" aria-pressed="false">Real RocksDB</button></div>
       <span class="mb-status" id="mode-status">In your browser, instantly</span>
+      <label class="mb-eng" id="mode-eng-wrap" hidden><span>Engines run</span><select id="mode-eng"><option value="par">at the same time</option><option value="seq">one after the other</option></select></label>
     </div>
     <ol class="hsteps">
       <li><button type="button" class="hstep" id="hs-work" aria-expanded="false" aria-controls="pane-work">
@@ -174,7 +175,7 @@
       </div>
       <p class="real-note real-only" id="real-note" hidden></p>
       <div class="twins" id="twins"></div>
-      <p class="treekey real-only" hidden><span><i id="key-live-real"></i>Entries</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>File height: entries in the file. Bars on the right: level size over its target</span></p>
+      <p class="treekey real-only" hidden><span><i id="key-live-real"></i>SST files</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Share of a file that is tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>Width: the file's key range. Height: how many entries it holds. Bars on the right: level size over its target</span></p>
       <p class="treekey sim-only"><span><i id="key-live"></i>Live data</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Stale versions and tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>Bars on the right: how full each level is</span></p>
       <div class="res-stats scrollx"><table class="booktabs" id="w-stats"></table></div>
       <div class="chart-legend" id="w-legend"></div>

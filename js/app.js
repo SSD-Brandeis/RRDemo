@@ -205,8 +205,10 @@
   }
   function modeStatus() {
     const el = $('#mode-status');
-    if (mode === 'sim') { el.textContent = 'In your browser, instantly'; return; }
+    if (mode === 'sim') { el.textContent = 'In your browser, instantly'; $('#mode-eng-wrap').hidden = true; return; }
     const st = Real.state;
+    $('#mode-eng-wrap').hidden = !(mode === 'real' && st.api);
+    if (st.api && !modeStatus.engSet && st.health) { $('#mode-eng').value = st.health.sequential ? 'seq' : 'par'; modeStatus.engSet = true; }
     if (st.api) el.textContent = `Live on this machine, through the local server${st.health && st.health.busy ? ' (busy)' : ''}`;
     else el.innerHTML = `${st.index.runs.length ? `Replaying recorded runs (${st.index.runs.length} available)` : 'No recorded runs yet'}. Run <code>./start.sh</code> to run any workload live.`;
   }
@@ -224,7 +226,7 @@
     sums(); wReset();
   });
   async function realRun() {
-    const p = params(); const opts = { pick: $('#w-recorded').value || null };
+    const p = params(); const opts = { pick: $('#w-recorded').value || null, sequential: $('#mode-eng').value === 'seq' };
     if (W.preset === 'spec') {
       try { p.spec = JSON.parse($('#w-spec').value); } catch (e) { setPane('work'); $('#w-note').textContent = `The spec isn't valid JSON: ${e.message}`; return; }
       opts.label = 'Custom tectonic spec';

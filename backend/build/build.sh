@@ -9,7 +9,8 @@
 #   backend/build/build.sh            # build for this machine
 #   JOBS=8 backend/build/build.sh     # parallel jobs (default: all cores)
 #
-# Needs: git, cmake, a C++20 compiler, and Rust (cargo).
+# Needs: git, cmake, a C++20 compiler, and Rust (cargo). Works with macOS's bash 3.2,
+# where "${empty_array[@]}" fails under set -u, hence the ${a[@]+"${a[@]}"} form below.
 set -euo pipefail
 
 RR_REPO=${RR_REPO:-https://github.com/SSD-Brandeis/RangeReduce.git}
@@ -52,7 +53,7 @@ cmake -S "$SRC/RangeReduce/lib/rocksdb" -B "$SRC/build-rocksdb" -DCMAKE_BUILD_TY
   -DPORTABLE=1 -DFAIL_ON_WARNINGS=OFF -DWITH_GFLAGS=OFF -DWITH_LIBURING=OFF -DWITH_JNI=OFF \
   -DWITH_TESTS=OFF -DWITH_TOOLS=OFF -DWITH_BENCHMARK_TOOLS=OFF -DWITH_CORE_TOOLS=OFF -DWITH_TRACE_TOOLS=OFF \
   -DWITH_SNAPPY=OFF -DWITH_LZ4=OFF -DWITH_ZLIB=OFF -DWITH_ZSTD=OFF -DWITH_BZ2=OFF \
-  -DROCKSDB_BUILD_SHARED=OFF "${CMAKE_EXTRA[@]}" >/dev/null
+  -DROCKSDB_BUILD_SHARED=OFF ${CMAKE_EXTRA[@]+"${CMAKE_EXTRA[@]}"} >/dev/null
 cmake --build "$SRC/build-rocksdb" --target rocksdb -j "$JOBS"
 
 echo "==> driver with the trace patch"
@@ -62,26 +63,28 @@ git -C "$RR" checkout -q -- src/run_workload.cc
 git -C "$RR" apply "$BACKEND/driver/run_workload.patch"
 "${CXX:-c++}" -std=c++20 -O2 -fno-rtti -I"$RR/include" -I"$RR/lib/rocksdb/include" \
   "$RR"/src/{aux_time,buffer,db_env,event_listners,utils,run_workload,working_version}.cc \
-  "$SRC/build-rocksdb/librocksdb.a" -lpthread -ldl "${LINK_EXTRA[@]}" -o "$OUT/working_version"
+  "$SRC/build-rocksdb/librocksdb.a" -lpthread -ldl ${LINK_EXTRA[@]+"${LINK_EXTRA[@]}"} -o "$OUT/working_version"
 strip "$OUT/working_version" 2>/dev/null || true
 
 echo "==> tectonic"
 RUST_FLAGS="${RUSTFLAGS:-}"
 TARGET_ARGS=()
+TRIPLE=""
 if [ "$OS" = linux ]; then
   TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
   RUST_FLAGS="$RUST_FLAGS -C target-feature=+crt-static"
   TARGET_ARGS=(--target "$TRIPLE")
 fi
 # tectonic uses a few nightly features; RUSTC_BOOTSTRAP lets a stable toolchain build it.
-( cd "$SRC/tectonic" && RUSTC_BOOTSTRAP=1 RUSTFLAGS="$RUST_FLAGS" cargo build --release -p tectonic-cli "${TARGET_ARGS[@]}" )
-BIN="$SRC/tectonic/target/${TRIPLE:-}/release/tectonic-cli"; [ -f "$BIN" ] || BIN="$SRC/tectonic/target/release/tectonic-cli"
+( cd "$SRC/tectonic" && RUSTC_BOOTSTRAP=1 RUSTFLAGS="$RUST_FLAGS" cargo build --release -p tectonic-cli ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} )
+BIN="$SRC/tectonic/target/release/tectonic-cli"
+[ -n "$TRIPLE" ] && BIN="$SRC/tectonic/target/$TRIPLE/release/tectonic-cli"
 cp "$BIN" "$OUT/tectonic-cli"
 strip "$OUT/tectonic-cli" 2>/dev/null || true
 chmod +x "$OUT/working_version" "$OUT/tectonic-cli"
 
 cat > "$OUT/VERSION" <<EOF
-working_version  SSD-Brandeis/RangeReduce@$RR_REF + backend/driver/run_workload.patch (RocksDB 8.5 fork, PORTABLE=1$([ "$OS" = linux ] && echo ', static'))
+working_version  SSD-Brandeis/RangeReduce@$RR_REF + backend/driver/run_workload.patch (RocksDB 8.5 fork, PORTABLE=1$([ "$OS" = linux ] && echo ', static' || true))
 tectonic-cli     SSD-Brandeis/tectonic@$TECTONIC_REF
 built            $(date -u +%Y-%m-%d) on $(uname -sm)
 EOF

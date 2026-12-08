@@ -47,7 +47,8 @@ def find_binaries(args):
 
 
 class Job:
-    def __init__(self, settings, label):
+    def __init__(self, settings, label, sequential):
+        self.sequential = sequential
         self.settings = rrdemo.normalize(settings)
         self.id = rrdemo.run_id(self.settings)
         self.label = label
@@ -80,7 +81,7 @@ class State:
 def run_job(job):
     try:
         run = rrdemo.record(job.settings, State.binary, State.tectonic, label=job.label,
-                            sequential=State.sequential, on_event=job.emit, stop=job.stop)
+                            sequential=job.sequential, on_event=job.emit, stop=job.stop)
         job.result = run
         saved = None
         if State.save:
@@ -151,13 +152,15 @@ class Handler(SimpleHTTPRequestHandler):
             with State.lock:
                 if State.job and not State.job.finished:
                     return self.send_json({"error": "A run is already in progress", "job": State.job.id}, 409)
+                seq = body.get("sequential")
                 try:
-                    job = Job(body.get("settings") or {}, body.get("label"))
+                    job = Job(body.get("settings") or {}, body.get("label"),
+                              State.sequential if seq is None else bool(seq))
                 except Exception as ex:
                     return self.send_json({"error": f"Bad settings: {ex}"}, 400)
                 State.job = job
                 threading.Thread(target=run_job, args=(job,), daemon=True).start()
-            return self.send_json({"id": job.id})
+            return self.send_json({"id": job.id, "sequential": job.sequential})
         if u.path == "/api/stop":
             job = State.job
             if job and not job.finished:
@@ -204,7 +207,10 @@ def main():
     ap.add_argument("--binary")
     ap.add_argument("--tectonic")
     ap.add_argument("--rr", help="a RangeReduce checkout to take binaries from")
-    ap.add_argument("--sequential", action="store_true", help="run the engines one after the other")
+    ap.add_argument("--sequential", action="store_true",
+                    default=os.environ.get("RRDEMO_SEQUENTIAL", "") not in ("", "0"),
+                    help="by default, run the engines one after the other (the page can choose per run; "
+                         "also RRDEMO_SEQUENTIAL=1)")
     ap.add_argument("--no-save", action="store_true", help="don't add live runs to data/runs")
     a = ap.parse_args()
     State.binary, State.tectonic = find_binaries(a)
