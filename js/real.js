@@ -246,17 +246,17 @@ window.RRReal = (function () {
     });
     const nrqAll = run.rqs.length;
     const rows = [
-      ['Range queries run', m => `${fmtN(m.n)} of ${fmtN(nrqAll)}`, null],
-      ['Data read by range queries', m => fmtB(m.read), 'read'],
-      ['Stale data read by range queries', m => fmtB(m.stale), 'stale'],
-      ['Range query latency, mean', m => isFinite(m.lat) ? msf(m.lat) : '–', 'lat'],
-      ['Range query latency, 99th percentile', m => m.n ? msf(m.p99) : '–', 'p99'],
-      ['Range queries that merged', (m, k) => k === 'rocksdb' ? '–' : `${fmtN(m.trig)} (${m.n ? Math.round(m.trig / m.n * 100) : 0}%)`, null],
-      ['Data written by range queries', (m, k) => k === 'rocksdb' ? '–' : fmtB(m.rrw), null],
-      ['Data written by compactions', m => fmtB(m.cw), 'cw'],
-      ['Data written by flushes', m => fmtB(m.fw), null],
+      ['RQs run', m => `${fmtN(m.n)} of ${fmtN(nrqAll)}`, null],
+      ['Data read by RQs', m => fmtB(m.read), 'read'],
+      ['Stale data read by RQs', m => fmtB(m.stale), 'stale'],
+      ['RQ latency, mean', m => isFinite(m.lat) ? msf(m.lat) : '–', 'lat'],
+      ['RQ latency, p99', m => m.n ? msf(m.p99) : '–', 'p99'],
+      ['RQs that merged', (m, k) => k === 'rocksdb' ? '–' : `${fmtN(m.trig)} (${m.n ? Math.round(m.trig / m.n * 100) : 0}%)`, null],
+      ['Data written by RQs', (m, k) => k === 'rocksdb' ? '–' : fmtB(m.rrw), null],
+      ['Written by compactions', m => fmtB(m.cw), 'cw'],
+      ['Written by flushes', m => fmtB(m.fw), null],
       ['Total data written', m => fmtB(m.total), 'total'],
-      ['Compaction debt (data above the last level)', m => fmtB(m.debt), 'debt'],
+      ['Compaction debt', m => fmtB(m.debt), 'debt'],
       ['Space amplification', m => m.sa ? m.sa.toFixed(3) : '–', 'sa'],
       ['Files', m => fmtN(m.files), 'files'],
       ['Levels', m => fmtN(m.levels), null],
@@ -272,7 +272,7 @@ window.RRReal = (function () {
 
     // plots: placeholders while the run is going, the real thing once it's done
     const nb = $('#r-cards-note');
-    if (V.live) { $$('.cards.real-only .chart').forEach(chartSkeleton); if (nb) nb.textContent = 'The plots appear when both engines finish.'; return; }
+    if (V.live) { $$('.res-cards .card.real-only .chart').forEach(chartSkeleton); if (nb) nb.textContent = 'The plots appear when both engines finish.'; return; }
     const series = fn => KINDS.map((k, i) => ({ kind: k, name: NAME[k], pts: fn(vs[i], k) }));
     const rqX = (v) => run.rqOps.slice(0, v.nrq).map(o => o - L0);
     const w = Math.max(5, Math.round(nrqAll / 40));
@@ -288,6 +288,7 @@ window.RRReal = (function () {
     const saPts = series(v => samp(v, (s, i) => s.sa[i]));
     let saMin = Infinity; for (const s of saPts) for (const p of s.pts) if (p[1] > 0) saMin = Math.min(saMin, p[1]);
     lineChart($('#r-sa'), Object.assign({ series: saPts, yfmt: x => x.toFixed(3), ylabel: 'Space amplification', ymin: isFinite(saMin) ? Math.max(0, Math.floor(saMin * 10) / 10 - 0.1) : 1, label: 'Space amplification' }, common));
+    lineChart($('#r-disk'), Object.assign({ series: series(v => samp(v, (s, i) => s.sst[i])), yfmt: fmtB, bytes: true, ylabel: 'Data on disk', label: 'Data on disk: all SST files' }, common));
     lineChart($('#r-writes'), Object.assign({ series: series(v => samp(v, (s, i) => s.cw[i] + s.fw[i] + s.rrw[i])), yfmt: fmtB, bytes: true, ylabel: 'Data written', label: 'Data written by flushes, compactions and range queries, cumulative' }, common));
     lineChart($('#r-tput'), Object.assign({ series: series(v => { const s = v.e.samples, pts = []; for (let i = 1; i <= v.si; i++) { if (s.op[i] < L0) continue; const dt = s.t[i] - s.t[i - 1]; if (dt > 0) pts.push([s.op[i] - L0, (s.op[i] - s.op[i - 1]) / dt * 1000]); } const sm = []; for (let i = 0; i < pts.length; i++) { const a = pts.slice(Math.max(0, i - 2), i + 1); sm.push([pts[i][0], a.reduce((x, p) => x + p[1], 0) / a.length]); } return sm; }), yfmt: x => fmtN(x) + ' ops/s', ylabel: 'Throughput', ykind: 'count', yunit: 'ops/s', label: 'Throughput, operations per second' }, common));
     lineChart($('#r-files'), Object.assign({ series: series(v => samp(v, (s, i) => s.files[i])), yfmt: x => fmtN(x) + ' files', ylabel: 'Files on disk', label: 'Files on disk' }, common));

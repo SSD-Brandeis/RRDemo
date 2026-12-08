@@ -193,23 +193,24 @@
           <button type="button" class="btn xq-run" id="xq-run" disabled>Run this query</button></div></li>
       </ol>
       <div class="xq-body tab-xq sim-only" id="xq-body" aria-live="polite"></div>
-      <div class="res-stats scrollx tab-wl"><table class="booktabs" id="w-stats"></table></div>
       <div class="chart-legend tab-wl" id="w-legend"></div>
-      <div class="cards sim-only tab-wl">
-        <div class="card"><div class="chart" id="p-waste"></div></div>
-        <div class="card"><div class="chart" id="p-debt"></div></div>
-        <div class="card"><div class="chart" id="p-sa"></div></div>
-      </div>
-      <div class="cards real-only" hidden>
-        <div class="card"><div class="chart" id="r-lat"></div></div>
-        <div class="card"><div class="chart" id="r-cdf"></div></div>
-        <div class="card"><div class="chart" id="r-read"></div></div>
-        <div class="card"><div class="chart" id="r-waste"></div></div>
-        <div class="card"><div class="chart" id="r-debt"></div></div>
-        <div class="card"><div class="chart" id="r-sa"></div></div>
-        <div class="card"><div class="chart" id="r-writes"></div></div>
-        <div class="card"><div class="chart" id="r-tput"></div></div>
-        <div class="card"><div class="chart" id="r-files"></div></div>
+      <div class="cards res-cards tab-wl">
+        <div class="card tcard"><div class="res-stats"><table class="booktabs" id="w-stats"></table></div></div>
+        <div class="card sim-only"><div class="chart" id="p-waste"></div></div>
+        <div class="card sim-only"><div class="chart" id="p-debt"></div></div>
+        <div class="card sim-only"><div class="chart" id="p-sa"></div></div>
+        <div class="card sim-only"><div class="chart" id="p-disk"></div></div>
+        <div class="card sim-only"><div class="chart" id="p-writes"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-lat"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-cdf"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-read"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-waste"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-debt"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-sa"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-disk"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-writes"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-tput"></div></div>
+        <div class="card real-only" hidden><div class="chart" id="r-files"></div></div>
       </div>
       <p class="cards-note real-only" id="r-cards-note" hidden></p>
     </div>

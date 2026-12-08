@@ -199,7 +199,7 @@
     W.every = Math.max(10, Math.round(W.total / 400)); W.loadN = W.done;
     sample(); W.playing = false; if (openPane === 'res') setPane(null); stepState(); wStats(true); xqRender();
   }
-  function sample() { const s = { op: W.done }; W.engines.forEach((e, i) => { const m = e.metrics(); s[W.kinds[i]] = { waste: m.rqWasteBytes, debt: m.debtBytes, sa: m.sa }; }); W.samples.push(s); if (W.samples.length > 500) W.samples = W.samples.filter((_, i) => i % 2 === 0 || i === W.samples.length - 1); }
+  function sample() { const s = { op: W.done }; W.engines.forEach((e, i) => { const m = e.metrics(); s[W.kinds[i]] = { waste: m.rqWasteBytes, debt: m.debtBytes, sa: m.sa, disk: staleOnDisk(e), writes: m.writesBytes }; }); W.samples.push(s); if (W.samples.length > 500) W.samples = W.samples.filter((_, i) => i % 2 === 0 || i === W.samples.length - 1); }
   function wOp() { const n = W.gen.next(); if (n.done) { wFinished(); return false; } const res = RR.applyOp(W.engines, n.value); W.done++; if (res) W.band = { a: n.value.a, b: n.value.b, t: performance.now() }; if (W.done % W.every === 0) sample(); return n.value.op === 'rq'; }
   function drain() { const now = performance.now(); W.engines.forEach((e, i) => { const k = W.kinds[i], hl = W.hl[k]; for (const ev of e.events) { if (ev.t === 'rq') for (const m of ev.merges) for (const id of m.add) hl.set(id, { t: now }); else if (ev.t === 'rename') W.rename[k] = now; } e.events.length = 0; if (hl.size > 400) for (const [id, v] of hl) if (now - v.t > 2400) hl.delete(id); }); }
   function wDraw(now) {
@@ -305,7 +305,7 @@
     const work = W.total - W.loadN, pct = work ? (W.done - W.loadN) / work : 0;
     RR.setProgress(pct);
     const M = W.engines.map(e => Object.assign(e.metrics(), { staleDisk: staleOnDisk(e) }));
-    const F = [['Stale data on disk', 'staleDisk', fmtB], ['Stale data read by range queries', 'rqWasteBytes', fmtB], ['Data read by range queries', 'rqReadsBytes', fmtB], ['Compaction debt', 'debtBytes', fmtB], ['Space amplification', 'sa', v => v.toFixed(3)], ['Files', 'files', fmtN], ['Levels', 'levels', fmtN]];
+    const F = [['Stale data on disk', 'staleDisk', fmtB], ['Stale data read by RQs', 'rqWasteBytes', fmtB], ['Data read by RQs', 'rqReadsBytes', fmtB], ['Compaction debt', 'debtBytes', fmtB], ['Space amplification', 'sa', v => v.toFixed(3)], ['Data written', 'writesBytes', fmtB], ['Files', 'files', fmtN], ['Levels', 'levels', fmtN]];
     $('#w-stats').innerHTML = `<caption>Total operations: ${fmtN(work)}</caption><thead><tr><th></th>${W.kinds.map(k => `<th>${sw(k)}${esc(LABEL(k))}</th>`).join('')}</tr></thead><tbody>` +
       F.map(([l, key, f]) => { const v = M.map(m => m[key]); const best = Math.min(...v); const tie = v.every(x => x === v[0]); return `<tr><td>${l}</td>${v.map(x => `<td class="${!tie && x === best ? 'win' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
     const ser = key => W.kinds.map(k => ({ kind: k, name: LABEL(k), pts: W.samples.map(s => [s.op - W.loadN, s[k][key]]) }));
@@ -313,6 +313,8 @@
     lineChart($('#p-waste'), Object.assign({ series: ser('waste'), yfmt: fmtB, bytes: true, ylabel: 'Stale data read by RQs', label: 'Stale data read by range queries' }, ax));
     lineChart($('#p-debt'), Object.assign({ series: ser('debt'), yfmt: fmtB, bytes: true, ylabel: 'Compaction debt', label: 'Compaction debt' }, ax));
     lineChart($('#p-sa'), Object.assign({ series: ser('sa'), yfmt: v => v.toFixed(3), ymin: 1, ylabel: 'Space amplification', label: 'Space amplification' }, ax));
+    lineChart($('#p-disk'), Object.assign({ series: ser('disk'), yfmt: fmtB, bytes: true, ylabel: 'Stale data on disk', label: 'Stale data on disk' }, ax));
+    lineChart($('#p-writes'), Object.assign({ series: ser('writes'), yfmt: fmtB, bytes: true, ylabel: 'Data written', label: 'Data written by flushes, compactions and range queries' }, ax));
   }
   function wPlay() { if (W.done >= W.total) return; W.playing = true; W.last = 0; stepState(); }
   function wPause() { W.playing = false; stepState(); }
@@ -361,7 +363,7 @@
     $$('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
     $$('.sim-only').forEach(el => { el.hidden = m !== 'sim'; });
     $$('.real-only').forEach(el => { el.hidden = m !== 'real'; });
-    $$('#pane-res .twins, #pane-res .res-stats, #pane-res .chart-legend, #pane-res .restool').forEach(x => { x.hidden = false; });
+    $$('#pane-res .twins, #pane-res .res-cards, #pane-res .chart-legend, #pane-res .restool').forEach(x => { x.hidden = false; });
     $$('#twins .twin em').forEach(e => e.classList.remove('on'));
     if (openPane === 'res') setPane(null);
     Real.reset(); wReset(); setTab('wl'); sums(); modeStatus(); stepState();
@@ -440,7 +442,7 @@
   function realEmpty() {
     const st = Real.status(), el = $('#real-note');
     const empty = !!st.empty && !st.ran;
-    $$('#pane-res .twins, #pane-res .treekey.real-only, #pane-res .res-stats, #pane-res .cards.real-only, #pane-res .chart-legend, #pane-res .restool').forEach(x => { x.hidden = empty; });
+    $$('#pane-res .twins, #pane-res .treekey.real-only, #pane-res .res-cards, #pane-res .chart-legend, #pane-res .restool').forEach(x => { x.hidden = empty; });
     if (!empty) return;
     el.className = 'real-note warn';
     el.innerHTML = 'Real runs need the local server, which runs RocksDB and ' + esc(RR.DEMO.name) + ' on this machine. In the demo folder, run <code>./start.sh</code> and open <a href="http://localhost:8765">localhost:8765</a>.';
