@@ -40,6 +40,6 @@ Can't start the demo on $os-$arch:
   - native binaries need backend/bin/$os-$arch/ and python3, and
   - the fallback needs Docker (https://docs.docker.com/get-docker/).
 As a last resort, build the binaries with backend/build/build.sh.
-The simulator and recorded runs still work without any of this: open index.html.
+The simulator still works without any of this: open index.html.
 MSG
 exit 1

@@ -14,7 +14,6 @@ COPY css ./css
 COPY fonts ./fonts
 COPY images ./images
 COPY js ./js
-COPY data ./data
 COPY backend/*.py ./backend/
 COPY --from=build /out ./backend/bin/native
 ENV RRDEMO_WORK=/tmp/rrdemo

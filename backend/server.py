@@ -75,18 +75,14 @@ class State:
     lock = threading.Lock()
     binary = tectonic = None
     sequential = False
-    save = True
 
 
 def run_job(job):
     try:
         run = rrdemo.record(job.settings, State.binary, State.tectonic, label=job.label,
                             sequential=job.sequential, on_event=job.emit, stop=job.stop)
-        job.result = run
-        saved = None
-        if State.save:
-            saved = rrdemo.save_run(run).name
-        job.emit("done", {"id": run["id"], "saved": saved, "mode": run.get("mode")})
+        job.result = run          # kept in memory for /api/result only; nothing is written to disk
+        job.emit("done", {"id": run["id"], "mode": run.get("mode")})
     except Exception as ex:
         traceback.print_exc()
         job.emit("failed", {"text": "Stopped" if job.stop.is_set() else str(ex)})
@@ -211,10 +207,9 @@ def main():
                     default=os.environ.get("RRDEMO_SEQUENTIAL", "") not in ("", "0"),
                     help="by default, run the engines one after the other (the page can choose per run; "
                          "also RRDEMO_SEQUENTIAL=1)")
-    ap.add_argument("--no-save", action="store_true", help="don't add live runs to data/runs")
     a = ap.parse_args()
     State.binary, State.tectonic = find_binaries(a)
-    State.sequential, State.save = a.sequential, not a.no_save
+    State.sequential = a.sequential
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     print(f"RangeReduce demo: http://localhost:{a.port}  (binaries: {State.binary.parent})", flush=True)
     try:

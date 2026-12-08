@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Run a workload on real RocksDB and on RangeReduce, and turn the traces into
-the JSON the demo page plays back.
+"""Run a workload on real RocksDB and on RangeReduce, the way the demo's live runs do,
+and print a short summary. `server.py` uses the same functions for live runs.
 
-  python3 backend/rrdemo.py record --rr ~/RangeReduce --preset paper
-  python3 backend/rrdemo.py record --rr ~/RangeReduce --spec my.spec.json --label "My workload"
-  python3 backend/rrdemo.py grid   --rr ~/RangeReduce backend/grid.json
+  python3 backend/rrdemo.py run --preset paper
+  python3 backend/rrdemo.py run --size-mb 64 --rq 300 --sel 0.1 -T 4
+  python3 backend/rrdemo.py run --spec my.spec.json
 
-Each run writes data/runs/<id>.json and adds it to data/runs/index.json.
-`server.py` uses the same functions for live runs.
+Nothing is kept: the workload, both databases and the traces live in a temporary folder
+that is deleted when the run ends. Pass --out FILE to write the run's JSON yourself.
 
 Needs only the Python standard library, the patched `working_version`
 (see backend/README.md) and `tectonic-cli`.
@@ -22,14 +22,14 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-RUNS = ROOT / "data" / "runs"
-WORK = Path(os.environ.get("RRDEMO_WORK", HERE / "work"))
+WORK = Path(os.environ.get("RRDEMO_WORK", HERE / "work"))   # temporary run folders go here
 ENGINES = ("rocksdb", "rangereduce")
 MB = 1 << 20
 
@@ -256,13 +256,24 @@ def run_engine(engine, binary, workdir, settings, counts, on_line=None, stop=Non
         time.sleep(0.2)
     log.close()
     if proc.returncode != 0:
-        raise RuntimeError(f"{engine} exited with {proc.returncode}; see {edir / 'stdout.log'}")
+        tail = (edir / "stdout.log").read_text(errors="replace").strip().splitlines()[-12:]
+        raise RuntimeError(f"{engine} exited with {proc.returncode}" + (":\n" + "\n".join(tail) if tail else ""))
     shutil.rmtree(edir / "db", ignore_errors=True)
     (edir / "workload.txt").unlink(missing_ok=True)
     return trace
 
 
 # ----------------------------------------------------------------- summarize
+
+def debt_entries(levels):
+    """Compaction debt as the paper measures it: entries in every level above the
+    deepest non-empty one, i.e. data that compactions still have to push down."""
+    nonempty = [lvl for lvl, files in levels if files]
+    if len(nonempty) < 2:
+        return 0
+    deepest = max(nonempty)
+    return sum(f[4] for lvl, files in levels if lvl != deepest for f in files)
+
 
 def file_rows(levels, km):
     out = []
@@ -279,7 +290,7 @@ class Summary:
 
     def __init__(self, scan, entry_size):
         self.scan, self.E = scan, entry_size or scan["entry_bytes"] or 128
-        self.s = {k: [] for k in ("op", "t", "debt", "sst", "live", "sa", "cr", "cw", "fw", "rrw", "files")}
+        self.s = {k: [] for k in ("op", "t", "debt", "pending", "sst", "live", "sa", "cr", "cw", "fw", "rrw", "files")}
         self.ops = []             # per sample: {"U": [count, ns], ...}
         self.rq = {k: [] for k in ("read", "ret", "us", "rr", "rrw")}
         self.trees, self.rrfiles = [], {}
@@ -289,7 +300,10 @@ class Summary:
         live = self._live(d["op"])
         sst = d["prop"]["total_sst"]
         files = sum(len(f) for _, f in d["levels"])
-        return dict(op=d["op"], t=d["t_ms"], debt=d["prop"]["pending_compaction"], sst=sst, live=live,
+        # debt: entries above the last level x entry size (the paper's definition);
+        # pending: RocksDB's own estimate, which is 0 whenever no level is over its target.
+        return dict(op=d["op"], t=d["t_ms"], debt=round(debt_entries(d["levels"]) * self.E),
+                    pending=d["prop"]["pending_compaction"], sst=sst, live=live,
                     sa=round(sst / (live * self.E), 4) if live else 0, cr=d["tick"]["compact_read"],
                     cw=d["tick"]["compact_write"], fw=d["tick"]["flush_write"], rrw=d["tick"]["rr_write"],
                     files=files)
@@ -368,27 +382,38 @@ def describe(s):
             f"{w['rq']:,} RQs over {w['sel'] * 100:g}%{' (skewed)' if w['skew'] == 'hot' else ''}, T={lsm['T']}, ρ={lsm['rho']:g}/T")
 
 
-def save_run(run):
-    RUNS.mkdir(parents=True, exist_ok=True)
-    path = RUNS / f"{run['id']}.json"
-    path.write_text(json.dumps(run, separators=(",", ":")))
-    idx_path = RUNS / "index.json"
-    idx = json.loads(idx_path.read_text()) if idx_path.exists() else {"runs": []}
-    idx["runs"] = [r for r in idx["runs"] if r["id"] != run["id"]]
-    idx["runs"].append({"id": run["id"], "label": run["label"], "key": run["key"], "file": path.name,
-                        "created": run["created"], "machine": run["machine"]})
-    idx_path.write_text(json.dumps(idx, indent=1))
-    return path
+def summary_rows(run):
+    E = run.get("entry_bytes") or 128
+    mb = lambda b: f"{b / MB:,.1f} MB"
+    rq = lambda e: e["rq"]
+    return [
+        ("Range queries that merged", lambda e: f"{sum(rq(e)['rr'])} of {len(rq(e)['rr'])}"),
+        ("Stale data read by range queries", lambda e: mb((sum(rq(e)["read"]) - sum(rq(e)["ret"])) * E)),
+        ("Range query latency, mean", lambda e: f"{sum(rq(e)['us']) / max(1, len(rq(e)['us'])) / 1000:.1f} ms"),
+        ("Data written by compactions", lambda e: mb(e["end"]["cw"])),
+        ("Data written back by range queries", lambda e: mb(e["end"]["rrw"])),
+        ("Compaction debt", lambda e: mb(e["end"]["debt"])),
+        ("Space amplification", lambda e: f"{e['end']['sa']:.3f}"),
+        ("Time", lambda e: f"{e['end']['t'] / 1000:.0f} s"),
+    ]
 
 
 # ----------------------------------------------------------------- record
 
-def record(settings, binary, tectonic, label=None, sequential=True, on_event=None, stop=None, workdir=None):
-    """Generate the workload, run both engines, return the page JSON.
+def record(settings, binary, tectonic, label=None, sequential=True, on_event=None, stop=None):
+    """Generate the workload, run both engines, return the page JSON. Everything on disk
+    (workload, databases, traces) is deleted before this returns, whatever happens.
     on_event(kind, payload) gets progress for live runs."""
+    WORK.mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix="rrdemo-", dir=WORK))
+    try:
+        return _record(settings, binary, tectonic, label, sequential, on_event, stop, workdir)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _record(settings, binary, tectonic, label, sequential, on_event, stop, workdir):
     s = normalize(settings)
-    rid = run_id(s)
-    workdir = workdir or (WORK / rid)
     emit = on_event or (lambda kind, payload: None)
     emit("status", {"phase": "generating", "text": "Generating the workload with tectonic"})
     spec = build_spec(s)
@@ -442,9 +467,7 @@ def record(settings, binary, tectonic, label=None, sequential=True, on_event=Non
             t.join()
     if errors:
         raise RuntimeError("; ".join(errors))
-    run = assemble(s, scan, summaries, label=label, extra={"mode": "sequential" if sequential else "side by side"})
-    (workdir / "workload.txt").unlink(missing_ok=True)
-    return run
+    return assemble(s, scan, summaries, label=label, extra={"mode": "sequential" if sequential else "side by side"})
 
 
 def settings_from_args(a):
@@ -472,7 +495,7 @@ def main():
         p.add_argument("--tectonic", help="path to tectonic-cli")
         p.add_argument("--parallel", action="store_true", help="run both engines at once (faster; timings less clean)")
 
-    r = sub.add_parser("record", help="record one run")
+    r = sub.add_parser("run", aliases=["record"], help="run one workload on both engines")
     common(r)
     r.add_argument("--preset", default="paper", choices=sorted(PRESETS))
     r.add_argument("--spec", help="tectonic spec file to use instead of a preset")
@@ -491,26 +514,18 @@ def main():
     r.add_argument("--pages-per-file", dest="pages_per_file", type=int)
     r.add_argument("--no-renaming", action="store_true")
     r.add_argument("--samples", type=int, default=150)
-    r.add_argument("--no-save", action="store_true", help="run it but don't add it to data/runs")
-
-    g = sub.add_parser("grid", help="record every run listed in a JSON file")
-    common(g)
-    g.add_argument("file")
+    r.add_argument("--out", help="also write the run's JSON to this file")
+    r.add_argument("--no-save", action="store_true", help=argparse.SUPPRESS)   # old flag; nothing is saved anyway
 
     a = ap.parse_args()
     binary, tectonic = find_tools(a.rr, a.binary, a.tectonic)
     log = lambda kind, p: print(p.get("text"), flush=True) if kind == "status" else None
-    if a.cmd == "record":
-        run = record(settings_from_args(a), binary, tectonic, label=a.label, sequential=not a.parallel, on_event=log)
-        if a.no_save:
-            ends = {e: d["end"] for e, d in run["engines"].items()}
-            print(json.dumps({e: {k: v[k] for k in ("sst", "sa", "cw", "rrw", "files")} for e, v in ends.items()}))
-        else:
-            print("saved", save_run(run))
-    else:
-        for item in json.loads(Path(a.file).read_text())["runs"]:
-            run = record(item["settings"], binary, tectonic, label=item.get("label"), sequential=not a.parallel, on_event=log)
-            print("saved", save_run(run))
+    run = record(settings_from_args(a), binary, tectonic, label=a.label, sequential=not a.parallel, on_event=log)
+    if a.out:
+        Path(a.out).write_text(json.dumps(run, separators=(",", ":")))
+    print(f"{'':34}{'RocksDB':>14}{'RangeReduce':>14}")
+    for name, fn in summary_rows(run):
+        print(f"{name:34}" + "".join(f"{fn(run['engines'][e]):>14}" for e in ENGINES))
 
 
 if __name__ == "__main__":

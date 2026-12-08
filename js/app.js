@@ -83,10 +83,9 @@
     $('#hs-work-sum').textContent = `${W.preset === 'custom' ? 'Custom' : PRESETS[W.preset].label}, ${optText('w-size')}`;
     $('#hs-tune-sum').textContent = `T = ${p.T}, ρ = ${optText('t-rho')}${p.slo ? `, ${p.slo} ms SLO` : ''}`;
     const full = `${optText('w-size')} of data, ${p.upd} update${p.upd === 1 ? '' : 's'} per key${p.del ? `, ${Math.round(p.del * 100)}% deletes` : ''}, ${fmtN(p.rq)} range queries over ${selText(p).replace(' of the keys', '')} of the keys${p.dist === 'hot' ? ', skewed' : ''}.`;
-    const pick = mode === 'real' && $('#w-recorded').value ? Real.runById($('#w-recorded').value) : null;
-    $('#w-note').textContent = pick && pick.key && pick.key.workload && 'entries' in pick.key.workload ? `Recorded run: ${pick.label}.` : (W.preset === 'custom' ? `Your own mix: ${full}` : PRESETS[W.preset].note) + ' The data is loaded first.';
+    $('#w-note').textContent = (W.preset === 'custom' ? `Your own mix: ${full}` : PRESETS[W.preset].note) + ' The data is loaded first.';
   }
-  function changed(custom) { if (custom) { if (W.preset !== 'spec') { W.preset = 'custom'; presetSel.value = 'custom'; } $('#w-recorded').value = ''; } sums(); wReset(); if (mode === 'real') Real.reset(); }
+  function changed(custom) { if (custom) { if (W.preset !== 'spec') { W.preset = 'custom'; presetSel.value = 'custom'; } } sums(); wReset(); if (mode === 'real') Real.reset(); }
   function showOther() {
     $('#w-rq-other').hidden = $('#w-rq').value !== 'other';
     $('#w-sel-other-wrap').hidden = $('#w-sel').value !== 'other';
@@ -189,20 +188,13 @@
     $$('#pane-res .twins, #pane-res .res-stats, #pane-res .chart-legend, #pane-res .runrow').forEach(x => { x.hidden = false; });
     presetSel.querySelector('option[value="spec"]').hidden = m !== 'real';
     if (m === 'sim' && W.preset === 'spec') { specMode(false); applyPreset('paper'); }
-    $('#w-recorded-wrap').hidden = m !== 'real' || !Real.state.index.runs.length || !!Real.state.api;
     $$('#twins .twin em').forEach(e => e.classList.remove('on'));
     if (openPane === 'res') setPane(null);
     Real.reset(); wReset(); sums(); modeStatus(); stepState();
     if (m === 'real') refreshReal();
   }
   $$('[data-mode]').forEach(b => b.addEventListener('click', () => { if (b.dataset.mode !== mode) setMode(b.dataset.mode); }));
-  async function refreshReal() {
-    await Promise.all([Real.probe(), Real.loadIndex()]);
-    const runs = Real.state.index.runs;
-    $('#w-recorded').innerHTML = '<option value="">Match the settings below</option>' + runs.slice().reverse().map(r => `<option value="${esc(r.id)}">${esc(r.label)}</option>`).join('');
-    $('#w-recorded-wrap').hidden = mode !== 'real' || !runs.length || !!Real.state.api;
-    modeStatus(); stepState();
-  }
+  async function refreshReal() { await Real.probe(); modeStatus(); stepState(); }
   function modeStatus() {
     const el = $('#mode-status');
     if (mode === 'sim') { el.textContent = 'In your browser, instantly'; $('#mode-eng-wrap').hidden = true; return; }
@@ -210,23 +202,11 @@
     $('#mode-eng-wrap').hidden = !(mode === 'real' && st.api);
     if (st.api && !modeStatus.engSet && st.health) { $('#mode-eng').value = st.health.sequential ? 'seq' : 'par'; modeStatus.engSet = true; }
     if (st.api) el.textContent = `Live on this machine, through the local server${st.health && st.health.busy ? ' (busy)' : ''}`;
-    else el.innerHTML = `${st.index.runs.length ? `Replaying recorded runs (${st.index.runs.length} available)` : 'No recorded runs yet'}. Run <code>./start.sh</code> to run any workload live.`;
+    else el.innerHTML = 'Needs the local server: run <code>./start.sh</code>, then open <a href="http://localhost:8765">localhost:8765</a>';
   }
-  setInterval(() => { if (mode === 'real' && !Real.status().live) Real.probe().then(() => { modeStatus(); $('#w-recorded-wrap').hidden = mode !== 'real' || !Real.state.index.runs.length || !!Real.state.api; }); }, 8000);
-  $('#w-recorded').addEventListener('change', () => {
-    const r = Real.runById($('#w-recorded').value); Real.reset();
-    if (r && r.key && r.key.workload && !('entries' in r.key.workload)) {
-      const w = r.key.workload, l = r.key.lsm, setSel = (id, v) => { const sel = $('#' + id), o = [...sel.options].find(o => +o.value === +v); if (o) sel.value = o.value; return !!o; };
-      specMode(false); W.preset = 'custom'; presetSel.value = 'custom';
-      setSel('w-size', w.size_mb * 16); setDist(w.skew === 'hot' ? 'hot' : 'uniform'); setSel('w-upd', w.upd); setSel('w-del', w.dele);
-      if (!setSel('w-rq', w.rq)) { $('#w-rq').value = 'other'; $('#w-rq-other').value = w.rq; }
-      if (!setSel('w-sel', w.sel)) { $('#w-sel').value = 'other'; $('#w-sel-other').value = +(w.sel * 100).toPrecision(4); }
-      setSel('t-T', l.T); setSel('t-rho', l.rho); showOther();
-    }
-    sums(); wReset();
-  });
+  setInterval(() => { if (mode === 'real' && !Real.status().live) Real.probe().then(() => { modeStatus(); stepState(); }); }, 8000);
   async function realRun() {
-    const p = params(); const opts = { pick: $('#w-recorded').value || null, sequential: $('#mode-eng').value === 'seq' };
+    const p = params(); const opts = { sequential: $('#mode-eng').value === 'seq' };
     if (W.preset === 'spec') {
       try { p.spec = JSON.parse($('#w-spec').value); } catch (e) { setPane('work'); $('#w-note').textContent = `The spec isn't valid JSON: ${e.message}`; return; }
       opts.label = 'Custom tectonic spec';
@@ -236,23 +216,19 @@
     setPane('res');
   }
   function realEmpty() {
-    const st = Real.status(), pane = $('#pane-res'), el = $('#real-note');
+    const st = Real.status(), el = $('#real-note');
     const empty = !!st.empty && !st.ran;
     $$('#pane-res .twins, #pane-res .treekey.real-only, #pane-res .res-stats, #pane-res .cards.real-only, #pane-res .chart-legend, #pane-res .runrow').forEach(x => { x.hidden = empty; });
     if (!empty) return;
     el.className = 'real-note warn';
-    const runs = Real.state.index.runs;
-    el.innerHTML = (st.empty === 'spec' ? 'A custom spec runs only on the local server.' : 'No recorded run matches these settings.') +
-      ' To run any workload, start the local server with <code>./start.sh</code> and open <a href="http://localhost:8765">localhost:8765</a>.' +
-      (runs.length ? ' Or replay one of the recorded runs:<span class="real-pick">' + runs.slice().reverse().map(r => `<button type="button" class="btn" data-pick="${esc(r.id)}">${esc(r.label)}</button>`).join('') + '</span>' : '');
-    $$('#real-note [data-pick]').forEach(b => b.addEventListener('click', () => { $('#w-recorded').value = b.dataset.pick; $('#w-recorded').dispatchEvent(new Event('change')); realRun(); }));
+    el.innerHTML = 'Real runs need the local server, which runs RocksDB and ' + esc(RR.DEMO.name) + ' on this machine. In the demo folder, run <code>./start.sh</code> and open <a href="http://localhost:8765">localhost:8765</a>. The simulator works anywhere.';
   }
   function realStepState() {
     const st = Real.status();
     $('#hs-res').disabled = !st.ran && !st.empty && !st.error;
-    $('#hs-res-sum').textContent = st.error ? 'Something went wrong' : st.empty ? 'No run for these settings' : st.live ? 'Updating as it runs' : st.ran ? (st.end ? 'Final numbers' : 'Replaying the run') : 'Run the workload first';
+    $('#hs-res-sum').textContent = st.error ? 'Something went wrong' : st.empty ? 'Needs the local server' : st.live ? 'Updating as it runs' : st.ran ? (st.end ? 'Final numbers' : 'Replaying the run') : 'Run the workload first';
     $('#hs-run-label').textContent = st.live ? 'Running…' : st.playing ? 'Replaying…' : st.end ? 'Run again' : st.ran ? 'Resume' : 'Run the workload';
-    $('#hs-run-sum').textContent = st.live ? `${st.pct}%, ${st.status || 'live'}` : st.playing ? `${st.pct}% of the operations` : st.end ? 'Finished' : st.ran ? `Paused at ${st.pct}%` : (Real.state.api ? 'Live, on both engines' : 'Recorded, on both engines');
+    $('#hs-run-sum').textContent = st.live ? `${st.pct}%, ${st.status || 'live'}` : st.playing ? `${st.pct}% of the operations` : st.end ? 'Finished' : st.ran ? `Paused at ${st.pct}%` : (Real.state.api ? 'Live, on both engines' : 'Needs the local server');
     $('#w-run .num use').setAttribute('href', st.end ? '#i-restart' : '#i-play');
     $('#w-run').classList.toggle('done', st.end);
     $('#w-pause').innerHTML = `<svg class="ico" aria-hidden="true"><use href="#${st.playing ? 'i-pause' : 'i-play'}"/></svg>${st.live ? 'Live' : st.playing ? 'Pause' : st.end ? 'Finished' : 'Resume'}`;
@@ -267,5 +243,5 @@
   $('#key-live-real').style.background = `linear-gradient(90deg, ${COLORS.rocksdb} 50%, ${COLORS.rangereduce} 50%)`;
 
   applyPreset('paper'); sums(); wReset(); requestAnimationFrame(loop);
-  Real.loadIndex().then(() => { if (/[?&#]real\b/.test(location.search + location.hash)) setMode('real'); });
+  if (/[?&#]real\b/.test(location.search + location.hash)) setMode('real');
 })();

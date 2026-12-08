@@ -1,13 +1,13 @@
 # Real runs
 
-The page's **Run on → Real RocksDB** option shows RocksDB and RangeReduce measured on the
-real engines, not the in-browser simulator. A real run comes from one of two places:
+The page's **Run on → Real RocksDB** option runs RocksDB and RangeReduce on the real engines, not
+the in-browser simulator. `./start.sh` starts a local server (`server.py`) that serves the page,
+generates the workload with tectonic, runs both engines on it and streams the results to the page.
 
-- **Live**: `./start.sh` starts a local server (`server.py`) that serves the page, generates
-  any workload with tectonic and runs both engines on it, streaming results to the page.
-- **Recorded**: runs saved in `data/runs/`. The hosted page replays these when no local server
-  is running. Every live run is saved there too (unless the server runs with `--no-save`), so you
-  can commit the ones you want people to see.
+Nothing is kept. Each run works in a temporary folder under `backend/work/` (the workload, both
+databases and the traces), and the folder is deleted when the run ends, stops or fails. The results
+exist only in the page, until the next run or a reload. The hosted page has no server, so there the
+option only explains how to start one.
 
 ## What ships here
 
@@ -17,7 +17,7 @@ real engines, not the in-browser simulator. A real run comes from one of two pla
 | `bin/<platform>/tectonic-cli` | The tectonic workload generator. |
 | `bin/<platform>/VERSION` | The exact commits each binary was built from. |
 | `server.py` | Local server for live runs (Python 3 standard library only). |
-| `rrdemo.py` | Records runs from the command line; `server.py` uses the same code. |
+| `rrdemo.py` | Runs a workload on both engines from the command line; `server.py` uses the same code. |
 | `driver/trace_sampler.h`, `driver/run_workload.patch` | The trace added to the driver. It does nothing unless `RR_TRACE` is set. |
 | `build/build.sh` | Builds both binaries from pinned commits (last resort; CI uses it). |
 | `build/Dockerfile.source` | The same build, in Docker. |
@@ -43,20 +43,17 @@ Side by side is faster and nicer to watch, but the two engines share the machine
 throughput include contention. Counts (entries read, bytes written, debt, space amplification)
 are not affected. Use `--sequential` for runs you want to quote timings from.
 
-## Recording runs for the hosted page
+## Running a workload from the command line
 
 ```sh
-python3 backend/rrdemo.py record --preset paper                       # 512 MB, the paper's default mix
-python3 backend/rrdemo.py record --preset overlap -T 10 --rho 0.5
-python3 backend/rrdemo.py record --size-mb 256 --rq 2000 --sel 0.02   # any mix and selectivity
-python3 backend/rrdemo.py record --spec my.spec.json --label "My workload"
-python3 backend/rrdemo.py grid backend/grid.json                     # a list of runs
+python3 backend/rrdemo.py run --preset paper                        # 512 MB, the paper's default mix
+python3 backend/rrdemo.py run --size-mb 64 --rq 300 --sel 0.1 -T 4  # any mix and selectivity
+python3 backend/rrdemo.py run --spec my.spec.json                   # any tectonic spec
 ```
 
-Each writes `data/runs/<id>.json` and updates `data/runs/index.json`. The page matches the form's
-settings to a recorded run, and lists every recorded run when none matches. Recording uses the
-binaries for this machine (`--binary`/`--tectonic` to override) and runs the engines one after the
-other.
+It runs both engines one after the other (`--parallel` for both at once) with the binaries for this
+machine (`--binary`/`--tectonic` to override), prints a comparison, and deletes everything. Add
+`--out run.json` if you want the run's data in a file of your choosing.
 
 ## What a run records
 
@@ -66,7 +63,8 @@ times over the run: compaction debt, SST bytes, live data, compaction/flush/Rang
 count and time per operation type, and every live SST file (level, key range, size, entries,
 tombstones). Space amplification is SST bytes over live entries × entry size.
 
-The trace is raw on purpose: new plots can be drawn from existing runs without running them again.
+The trace is raw on purpose, so more of the paper's plots can be added to the page without changing
+the driver.
 
 ## The workload
 

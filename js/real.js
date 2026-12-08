@@ -1,6 +1,6 @@
-/* Real runs: RocksDB and RangeReduce measured on the real engines.
-   A run is either replayed from data/runs/ (recorded with backend/rrdemo.py) or run live
-   through the local server (backend/server.py), which drives the shipped binaries. */
+/* Real runs: RocksDB and RangeReduce measured on the real engines, live, through the local
+   server (backend/server.py), which drives the shipped binaries. Nothing is stored: a run's
+   results live in this page until the next run or a reload. */
 window.RRReal = (function () {
   'use strict';
   const RR = window.RR;
@@ -10,20 +10,16 @@ window.RRReal = (function () {
   const K = 10000;                                   // x resolution of the tree drawings
   const sw = k => `<span class="swatch" style="color:${COLORS[k]}"></span>`;
 
-  // ------------------------------------------------------------ the local server and the recorded runs
+  // ------------------------------------------------------------ the local server
   const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && location.protocol.startsWith('http');
   const BASES = [...new Set([local ? location.origin : null, 'http://localhost:8765'].filter(Boolean))];
-  const S = { api: null, health: null, index: { runs: [] } };
+  const S = { api: null, health: null };
   const timeout = ms => (window.AbortSignal && AbortSignal.timeout) ? AbortSignal.timeout(ms) : undefined;
   async function probe() {
     for (const b of BASES) {
       try { const r = await fetch(b + '/api/health', { cache: 'no-store', signal: timeout(1500) }); if (r.ok) { S.api = b; S.health = await r.json(); return true; } } catch (e) { /* not running */ }
     }
     S.api = null; S.health = null; return false;
-  }
-  async function loadIndex() {
-    try { const r = await fetch('data/runs/index.json', { cache: 'no-store' }); S.index = r.ok ? await r.json() : { runs: [] }; } catch (e) { S.index = { runs: [] }; }
-    return S.index;
   }
 
   // ------------------------------------------------------------ settings (the same shape backend/rrdemo.py uses)
@@ -44,18 +40,9 @@ window.RRReal = (function () {
     if (w.rq) { mixed.range_queries = { op_count: w.rq, selectivity: w.sel, range_format: 'StartEnd' }; if (w.skew === 'hot') mixed.range_queries.selection = { normal: { mean: 0.5, std_dev: 0.06 } }; }
     return { sections: [{ groups: [{ inserts: { op_count: n, key: { uniform: { len: kl } }, val: { uniform: { len: vl } } } }, mixed] }] };
   }
-  const near = (a, b) => (typeof a === 'number' && typeof b === 'number') ? Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)) : a === b;
-  function matches(st, key) {
-    if (!key || !key.workload || st.workload.spec || 'entries' in key.workload) return false;
-    for (const k of ['size_mb', 'skew', 'upd', 'dele', 'rq', 'sel']) if (!near(st.workload[k], key.workload[k])) return false;
-    for (const k of ['T', 'rho', 'renaming', 'entry_size', 'key_frac', 'entries_per_page', 'pages_per_file']) if (!near(st.lsm[k], key.lsm[k])) return false;
-    return true;
-  }
-  const findRecorded = st => S.index.runs.slice().reverse().find(r => matches(st, r.key)) || null;
-  const runById = id => S.index.runs.find(r => r.id === id) || null;
 
   // ------------------------------------------------------------ run data
-  const emptyEngine = () => ({ samples: { op: [], t: [], debt: [], sst: [], live: [], sa: [], cr: [], cw: [], fw: [], rrw: [], files: [] }, ops: [], rq: { read: [], ret: [], us: [], rr: [], rrw: [] }, trees: [], rrfiles: {}, end: null, settled: null });
+  const emptyEngine = () => ({ samples: { op: [], t: [], debt: [], pending: [], sst: [], live: [], sa: [], cr: [], cw: [], fw: [], rrw: [], files: [] }, ops: [], rq: { read: [], ret: [], us: [], rr: [], rrw: [] }, trees: [], rrfiles: {}, end: null, settled: null });
   function prepare(run) {
     run.rqOps = run.rqs.map(r => r[0]);
     for (const k of KINDS) {
@@ -97,21 +84,14 @@ window.RRReal = (function () {
     return Math.max(0, Math.min(1, (cursorOf('rocksdb') - run.load_ops) / work));
   }
 
-  // ------------------------------------------------------------ start a run: recorded, or live on the server
+  // ------------------------------------------------------------ start a run on the local server
   async function start(p, opts) {
     stop(true);
     opts = opts || {};
-    const st = settingsOf(p);
     V.empty = null; V.error = null;
-    if (S.api && !opts.preferRecorded) return startLive(st, opts.label, opts.sequential);
-    const rec = opts.pick ? runById(opts.pick) : (st.workload.spec ? null : findRecorded(st));
-    if (!rec) { V.run = null; V.empty = st.workload.spec ? 'spec' : 'nomatch'; changed(); return false; }
-    V.status = 'Loading the recorded run…'; changed();
-    const r = await fetch('data/runs/' + rec.file, { cache: 'no-store' });
-    if (!r.ok) { V.error = `Couldn't load ${rec.file} (${r.status}).`; changed(); return false; }
-    V.run = prepare(await r.json()); V.src = 'recorded'; V.live = false;
-    V.cur = V.run.load_ops; V.rate = Math.max(1, (V.run.total_ops - V.run.load_ops) / 24); V.status = '';
-    play(); return true;
+    if (!S.api) await probe();
+    if (!S.api) { V.run = null; V.empty = 'noserver'; changed(); return false; }
+    return startLive(settingsOf(p), opts.label, opts.sequential);
   }
   async function startLive(st, label, sequential) {
     V.status = 'Starting…'; changed();
@@ -143,7 +123,7 @@ window.RRReal = (function () {
       es.close(); V.es = null;
       try { const rr = await fetch(S.api + '/api/result?id=' + encodeURIComponent(j.id), { cache: 'no-store' }); if (rr.ok) { V.run = prepare(await rr.json()); } } catch (e) { /* keep the streamed data */ }
       V.live = false; V.src = 'live-done'; V.cur = V.run.total_ops; V.playing = false; V.status = '';
-      await loadIndex(); changed();
+      changed();
     });
     on('failed', d => { es.close(); V.es = null; V.live = false; V.playing = false; V.error = d.text === 'Stopped' ? null : d.text; V.status = d.text === 'Stopped' ? 'Stopped' : ''; });
     es.onerror = () => { if (es.readyState === 2 && V.live) { V.live = false; V.playing = false; V.error = 'Lost the connection to the local server.'; changed(); } };
@@ -226,7 +206,7 @@ window.RRReal = (function () {
       ['Data written by compactions', m => fmtB(m.cw), 'cw'],
       ['Data written by flushes', m => fmtB(m.fw), null],
       ['Total data written', m => fmtB(m.total), 'total'],
-      ['Compaction debt', m => fmtB(m.debt), 'debt'],
+      ['Compaction debt (data above the last level)', m => fmtB(m.debt), 'debt'],
       ['Space amplification', m => m.sa ? m.sa.toFixed(3) : '–', 'sa'],
       ['Files', m => fmtN(m.files), 'files'],
       ['Levels', m => fmtN(m.levels), null],
@@ -253,7 +233,7 @@ window.RRReal = (function () {
     lineChart($('#r-read'), Object.assign({ series: series(v => thin(rolling(rqX(v), v.e.rq.read, v.nrq, w), 300)), yfmt: (x, t) => t ? fmtN(x) + ' entries' : xf(x), label: `Entries read per range query, rolling mean of ${w} queries` }, common));
     lineChart($('#r-waste'), Object.assign({ series: series(v => { const out = []; let s = 0; const xs = rqX(v); for (let i = 0; i < v.nrq; i++) { s += (v.e.rq.read[i] - v.e.rq.ret[i]) * E; out.push([xs[i], s]); } return thin(out, 300); }), yfmt: fmtB, bytes: true, label: 'Stale data read by range queries, cumulative' }, common));
     const samp = (v, fn) => { const s = v.e.samples, pts = []; for (let i = 0; i <= v.si; i++) if (s.op[i] >= L0) pts.push([s.op[i] - L0, fn(s, i)]); if (v.fin && v.e.end) pts.push([work, fn(Object.fromEntries(Object.keys(s).map(f => [f, [v.e.end[f]]])), 0)]); return pts; };
-    lineChart($('#r-debt'), Object.assign({ series: series(v => samp(v, (s, i) => s.debt[i])), yfmt: fmtB, bytes: true, label: 'Compaction debt' }, common));
+    lineChart($('#r-debt'), Object.assign({ series: series(v => samp(v, (s, i) => s.debt[i])), yfmt: fmtB, bytes: true, label: 'Compaction debt: data above the last level' }, common));
     const saPts = series(v => samp(v, (s, i) => s.sa[i]));
     let saMin = Infinity; for (const s of saPts) for (const p of s.pts) if (p[1] > 0) saMin = Math.min(saMin, p[1]);
     lineChart($('#r-sa'), Object.assign({ series: saPts, yfmt: (x, t) => t ? x.toFixed(3) : x.toFixed(2), ymin: isFinite(saMin) ? Math.max(0, Math.floor(saMin * 10) / 10 - 0.1) : 1, label: 'Space amplification' }, common));
@@ -273,9 +253,8 @@ window.RRReal = (function () {
       return;
     }
     if (!run) { el.className = 'real-note'; el.textContent = V.status || ''; return; }
-    const when = run.created ? new Date(run.created).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-    const how = run.mode === 'side by side' ? 'Both engines ran at the same time on the same workload.' : 'Both engines ran the same tectonic workload, one after the other.';
-    el.className = 'real-note'; el.innerHTML = `<b>Measured on RocksDB 8.5 and ${esc(RR.DEMO.name)}</b>${run.label ? `: ${esc(run.label)}` : ''}. Recorded ${esc(when)} on ${esc(run.machine ? `${run.machine.os} ${run.machine.cpu || ''}` : 'an unknown machine')}. ${how}`;
+    const how = run.mode === 'side by side' ? 'Both engines ran at the same time on the same tectonic workload.' : 'Both engines ran the same tectonic workload, one after the other.';
+    el.className = 'real-note'; el.innerHTML = `<b>Measured live on RocksDB 8.5 and ${esc(RR.DEMO.name)}</b>${run.label ? `: ${esc(run.label)}` : ''}, on ${esc(run.machine ? `${run.machine.os} ${run.machine.cpu || ''}`.trim() : 'this machine')}. ${how} Nothing is saved; the results stay here until the next run or a reload.`;
   }
 
   function loop(now) {
@@ -293,5 +272,5 @@ window.RRReal = (function () {
   }
 
   function init(h) { host = h; requestAnimationFrame(loop); }
-  return { init, probe, loadIndex, state: S, view: V, settingsOf, specOf, findRecorded, runById, start, stop, reset, play, pause, finish, status, draw, stats, note };
+  return { init, probe, state: S, view: V, settingsOf, specOf, start, stop, reset, play, pause, finish, status, draw, stats, note };
 })();

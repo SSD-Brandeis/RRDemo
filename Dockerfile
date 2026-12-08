@@ -11,7 +11,6 @@ COPY css ./css
 COPY fonts ./fonts
 COPY images ./images
 COPY js ./js
-COPY data ./data
 COPY backend/*.py ./backend/
 COPY backend/bin ./backend/bin
 RUN set -e; arch="$(uname -m)"; case "$arch" in aarch64) arch=arm64 ;; amd64) arch=x86_64 ;; esac; \
