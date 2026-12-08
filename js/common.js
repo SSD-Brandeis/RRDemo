@@ -217,6 +217,14 @@ window.RR = (function () {
       step();
     });
   }
+  /** The progress oval in the results toolbar (0..1). */
+  function setProgress(f) {
+    f = Math.max(0, Math.min(1, +f || 0));
+    const c = document.getElementById('w-ring-fg');            // an oval outline, pathLength 100, filling clockwise from the top
+    if (c) c.style.strokeDashoffset = (100 * (1 - f)).toFixed(2);
+    const t = document.getElementById('w-pct'); if (t) t.textContent = Math.round(f * 100) + '%';
+    const r = document.getElementById('w-ring'); if (r) r.setAttribute('aria-valuenow', Math.round(f * 100));
+  }
   function applyOp(engines, op) {
     if (op.op === 'put') for (const e of engines) e.put(op.k);
     else if (op.op === 'del') for (const e of engines) e.del(op.k);
@@ -242,5 +250,5 @@ window.RR = (function () {
     return 'Did not merge: the qualifying levels are not adjacent.';
   }
 
-  return { S, DEMO, COLORS, DASH, MARK, ENTRY, $, $$, esc, reduceMotion, fmtB, fmtMs, fmtN, fmtPct, keyPct, showTip, hideTip, drawTree, wireTreeTips, lineChart, chartSkeleton, legendHTML, runIncremental, applyOp, explain };
+  return { S, DEMO, COLORS, DASH, MARK, ENTRY, $, $$, esc, reduceMotion, fmtB, fmtMs, fmtN, fmtPct, keyPct, showTip, hideTip, drawTree, wireTreeTips, lineChart, chartSkeleton, legendHTML, runIncremental, applyOp, setProgress, explain };
 })();

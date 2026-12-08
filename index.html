@@ -32,6 +32,9 @@
     <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.6" height="14" rx=".8"/><rect x="13.9" y="5" width="3.6" height="14" rx=".8"/></symbol>
     <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 3.5v4.2h4.2"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="M10 7l5 5-5 5"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5.5 5.5v13l9.5-6.5z"/><path d="M18.5 5.5v13"/></symbol>
+    <symbol id="i-speed" viewBox="0 0 24 24"><path d="M4 17.5a8 8 0 1 1 16 0"/><path d="M12 17.5l4-5"/><circle cx="12" cy="17.5" r="1"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.2"/></symbol>
   </defs>
 </svg>
 
@@ -109,48 +112,50 @@
 
 <!-- ============================== IN ACTION ============================== -->
 <section class="section action" id="action">
+  <div class="modetab" role="group" aria-label="Run on"><span>Run on</span><div class="seg"><button type="button" data-mode="sim" aria-pressed="true">Simulator</button><button type="button" data-mode="real" aria-pressed="false">Real RocksDB</button></div></div>
   <div class="wrap">
    <div class="inaction">
     <aside class="vrail-col">
       <h3 class="flow-h">Steps</h3>
       <ol class="vrail" id="vrail">
-        <li data-k="work"><button type="button"><span class="num">1</span><span class="lbl">Configure a workload</span></button></li>
-        <li data-k="tune"><button type="button"><span class="num">2</span><span class="lbl">Tune the LSM</span></button></li>
-        <li data-k="run"><button type="button"><span class="num">3</span><span class="lbl">Run the workload</span></button></li>
-        <li data-k="res"><button type="button"><span class="num">4</span><span class="lbl">Compare results</span></button></li>
+        <li data-k="work"><button type="button"><span class="num">1</span><span class="lbl">Configure</span></button></li>
+        <li data-k="run"><button type="button"><span class="num">2</span><span class="lbl">Run</span></button></li>
+        <li data-k="res"><button type="button"><span class="num">3</span><span class="lbl">Results</span></button></li>
       </ol>
     </aside>
     <div class="inaction-main">
-    <div class="modebar">
-      <span class="mb-l">Run on</span>
-      <div class="seg" role="group" aria-label="Run on"><button type="button" data-mode="sim" aria-pressed="true">Simulator</button><button type="button" data-mode="real" aria-pressed="false">Real RocksDB</button></div>
-      <span class="mb-status" id="mode-status">In your browser, instantly</span>
-      <label class="mb-eng" id="mode-eng-wrap" hidden><span>Engines run</span><select id="mode-eng"><option value="par">at the same time</option><option value="seq">one after the other</option></select></label>
-    </div>
+    <p class="mb-status" id="mode-status" hidden></p>
+    <div class="advice" id="real-advice" role="status" hidden></div>
     <ol class="hsteps">
       <li><button type="button" class="hstep" id="hs-work" aria-expanded="false" aria-controls="pane-work">
         <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-data"/></svg></span><span class="hs-txt"><b>Workload</b><small id="hs-work-sum"></small></span>
         <span class="chev" aria-hidden="true"><svg class="ico"><use href="#i-chev"/></svg></span></button></li>
       <li><button type="button" class="hstep" id="hs-tune" aria-expanded="false" aria-controls="pane-tune">
-        <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-tune"/></svg></span><span class="hs-txt"><b>LSM tuning</b><small id="hs-tune-sum"></small></span>
+        <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-tune"/></svg></span><span class="hs-txt"><b>Tuning LSM</b><small id="hs-tune-sum"></small></span>
         <span class="chev" aria-hidden="true"><svg class="ico"><use href="#i-chev"/></svg></span></button></li>
       <li><button type="button" class="hstep run" id="w-run">
-        <span class="num play"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></span><span class="hs-txt"><b id="hs-run-label">Run the workload</b><small id="hs-run-sum">On both engines</small></span></button></li>
+        <span class="num play"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></span><span class="hs-txt"><b id="hs-run-label">Run workload</b><small id="hs-run-sum">On both engines</small></span></button></li>
       <li><button type="button" class="hstep" id="hs-res" aria-expanded="false" aria-controls="pane-res" disabled>
-        <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg></span><span class="hs-txt"><b>Compare results</b><small id="hs-res-sum">Run the workload first</small></span>
+        <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg></span><span class="hs-txt"><b>Compare results</b><small id="hs-res-sum">Run first</small></span>
         <span class="chev" aria-hidden="true"><svg class="ico"><use href="#i-chev"/></svg></span></button></li>
     </ol>
 
     <div class="pane" id="pane-work" hidden>
       <div class="igs">
         <label class="ig wide"><span>Start from</span><select id="w-preset"></select></label>
-        <label class="ig full" id="w-spec-wrap" hidden><span>Tectonic spec (JSON)</span><textarea id="w-spec" rows="12" spellcheck="false" autocomplete="off"></textarea></label>
         <label class="ig form-only"><span>Unique data</span><select id="w-size"><option value="1024">64 MB</option><option value="2048">128 MB</option><option value="4096">256 MB</option><option value="8192">512 MB</option><option value="16384">1 GB</option></select></label>
         <div class="ig form-only"><span>Range-query keys</span><div class="seg" role="group" aria-label="Where range queries land"><button type="button" data-dist="uniform" aria-pressed="true">Uniform</button><button type="button" data-dist="hot" aria-pressed="false">Skewed</button></div></div>
         <label class="ig form-only"><span>Updates per key</span><select id="w-upd"><option>0.1</option><option>0.5</option><option>1</option><option>1.5</option><option>2</option><option>3</option></select></label>
         <label class="ig form-only"><span>Deletes</span><select id="w-del"><option value="0">none</option><option value="0.1">10% of writes</option><option value="0.35">35% of writes</option></select></label>
         <label class="ig form-only"><span>Range queries</span><span class="pair"><select id="w-rq"><option value="500">500</option><option value="1000">1,000</option><option value="2000">2,000</option><option value="4000">4,000</option><option value="8000">8,000</option><option value="other">Other…</option></select><input type="number" id="w-rq-other" min="1" max="1000000" step="1" value="3000" aria-label="Number of range queries" hidden></span></label>
         <label class="ig form-only"><span>Each range query covers</span><span class="pair"><select id="w-sel"><option value="0.002">0.2% of the keys</option><option value="0.01">1% of the keys</option><option value="0.05">5% of the keys</option><option value="0.1">10% of the keys</option><option value="0.3">30% of the keys</option><option value="other">Other…</option></select><span class="unit" id="w-sel-other-wrap" hidden><input type="number" id="w-sel-other" min="0.0001" max="100" step="any" value="2" aria-label="Percent of the keys each range query covers">%</span></span></label>
+      </div>
+      <div class="phases" id="w-phases" hidden>
+        <div class="scrollx"><table class="ph-table">
+          <thead><tr><th>Phase</th><th>New data</th><th>Updates per key</th><th>Deletes per key</th><th>Point queries</th><th>Range queries</th><th>Each covers</th><th>Keys</th><th><span class="sr">Remove</span></th></tr></thead>
+          <tbody id="w-ph-body"></tbody>
+        </table></div>
+        <button type="button" class="btn" id="w-ph-add">Add a phase</button>
       </div>
       <p class="help" id="w-note"></p>
     </div>
@@ -165,20 +170,32 @@
       <p class="help real-only" hidden>Buffer and files are 4 MB and entries 128 B, as in the paper. <span data-name>RangeReduce</span> merges on a range query when every pair of levels it would merge holds at least &rho; as much of the range as the level below, and each holds at least half a file of it.</p>
     </div>
 
-    <div class="pane" id="pane-res" hidden>
-      <div class="runrow">
-        <button type="button" class="btn" id="w-pause"></button>
-        <button type="button" class="btn" id="w-finish">Skip to the end</button>
-        <button type="button" class="btn" id="w-reset">Reset</button>
-        <div class="wprog"><span>Progress</span><div class="bar"><i id="w-bar"></i></div><span id="w-pct">0%</span></div>
-      </div>
+    <div class="pane" id="pane-res" data-tab="wl" hidden>
       <p class="real-note real-only" id="real-note" hidden></p>
+      <div class="restool">
+        <p class="treekey sim-only"><span><i id="key-live"></i>Live data</span><span><i class="k-stale"></i>Stale data</span><span><i class="k-rq"></i>Written back</span></p>
+        <p class="treekey real-only" hidden><span><i id="key-live-real"></i>SST files</span><span><i class="k-stale"></i>Tombstones</span><span><i class="k-rq"></i>Written back</span></p>
+        <div class="rt-ctl">
+          <button type="button" class="btn btn-sm xq-toggle sim-only" id="xq-toggle" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-range"/></svg>Try a range query</button>
+          <button type="button" class="btn btn-sm sim-only" id="w-speed" title="Click to change the speed"><svg class="ico" aria-hidden="true"><use href="#i-speed"/></svg><span>Speed 1×</span></button>
+          <button type="button" class="btn btn-sm" id="w-pause"><svg class="ico fill" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
+          <button type="button" class="btn btn-sm" id="w-finish"><svg class="ico" aria-hidden="true"><use href="#i-skip"/></svg><span>Skip to end</span></button>
+          <button type="button" class="btn btn-sm" id="w-reset"><svg class="ico" aria-hidden="true"><use href="#i-restart"/></svg><span>Reset</span></button>
+          <div class="ring" id="w-ring" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" title="Progress"><svg viewBox="0 0 52 34" aria-hidden="true"><path class="tr" d="M26 1.5H35A15.5 15.5 0 0 1 35 32.5H17A15.5 15.5 0 0 1 17 1.5Z"/><path class="fg" id="w-ring-fg" d="M26 1.5H35A15.5 15.5 0 0 1 35 32.5H17A15.5 15.5 0 0 1 17 1.5Z" pathLength="100"/></svg><span id="w-pct">0%</span></div>
+        </div>
+      </div>
       <div class="twins" id="twins"></div>
-      <p class="treekey real-only" hidden><span><i id="key-live-real"></i>SST files</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Share of a file that is tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>Width: the file's key range. Height: how many entries it holds. Bars on the right: level size over its target</span></p>
-      <p class="treekey sim-only"><span><i id="key-live"></i>Live data</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Stale versions and tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>Bars on the right: how full each level is</span></p>
-      <div class="res-stats scrollx"><table class="booktabs" id="w-stats"></table></div>
-      <div class="chart-legend" id="w-legend"></div>
-      <div class="cards sim-only">
+      <ol class="xq-steps tab-xq sim-only" id="xq">
+        <li><span class="num">1</span><div><b>Pick keys</b><p>Drag across either tree, or type a range as a share of the keys.</p>
+          <p class="xq-keys"><input type="number" id="xq-a" min="0" max="100" step="0.5" inputmode="decimal" aria-label="Range start, percent of the key space"><span>% to</span><input type="number" id="xq-b" min="0" max="100" step="0.5" inputmode="decimal" aria-label="Range end, percent of the key space"><span>%</span></p></div></li>
+        <li><span class="num">2</span><div><b>Check</b><p>See below what each engine would read, and whether <span data-name>RangeReduce</span> merges. Nothing changes yet.</p></div></li>
+        <li><span class="num">3</span><div><b>Run it</b><p>Both engines answer the query and the trees update. Run it again to see what the next query costs.</p>
+          <button type="button" class="btn xq-run" id="xq-run" disabled>Run this query</button></div></li>
+      </ol>
+      <div class="xq-body tab-xq sim-only" id="xq-body" aria-live="polite"></div>
+      <div class="res-stats scrollx tab-wl"><table class="booktabs" id="w-stats"></table></div>
+      <div class="chart-legend tab-wl" id="w-legend"></div>
+      <div class="cards sim-only tab-wl">
         <div class="card"><div class="chart" id="p-waste"></div></div>
         <div class="card"><div class="chart" id="p-debt"></div></div>
         <div class="card"><div class="chart" id="p-sa"></div></div>

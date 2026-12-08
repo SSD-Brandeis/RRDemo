@@ -1,8 +1,7 @@
 #!/bin/sh
 # Starts the RangeReduce demo with real RocksDB runs at http://localhost:8765.
 # Uses the binaries shipped in backend/bin/ for this machine; falls back to Docker.
-#   ./start.sh                 # both engines at once (faster)
-#   ./start.sh --sequential    # one after the other (cleaner timings)
+#   ./start.sh                 # PORT=9000 ./start.sh for another port
 set -e
 cd "$(dirname "$0")"
 PORT="${PORT:-8765}"

@@ -400,19 +400,19 @@ def summary_rows(run):
 
 # ----------------------------------------------------------------- record
 
-def record(settings, binary, tectonic, label=None, sequential=True, on_event=None, stop=None):
-    """Generate the workload, run both engines, return the page JSON. Everything on disk
+def record(settings, binary, tectonic, label=None, on_event=None, stop=None):
+    """Generate the workload, run both engines at the same time, return the page JSON. Everything on disk
     (workload, databases, traces) is deleted before this returns, whatever happens.
     on_event(kind, payload) gets progress for live runs."""
     WORK.mkdir(parents=True, exist_ok=True)
     workdir = Path(tempfile.mkdtemp(prefix="rrdemo-", dir=WORK))
     try:
-        return _record(settings, binary, tectonic, label, sequential, on_event, stop, workdir)
+        return _record(settings, binary, tectonic, label, on_event, stop, workdir)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-def _record(settings, binary, tectonic, label, sequential, on_event, stop, workdir):
+def _record(settings, binary, tectonic, label, on_event, stop, workdir):
     s = normalize(settings)
     emit = on_event or (lambda kind, payload: None)
     emit("status", {"phase": "generating", "text": "Generating the workload with tectonic"})
@@ -440,34 +440,24 @@ def _record(settings, binary, tectonic, label, sequential, on_event, stop, workd
 
     def go(engine):
         try:
-            if sequential:
-                text = f"Running {names[engine]} ({ENGINES.index(engine) + 1} of 2)"
-            else:
-                text = "Running RocksDB and RangeReduce"
-            if sequential or engine == ENGINES[0]:
-                emit("status", {"phase": "running", "engine": engine, "text": text})
             run_engine(engine, binary, workdir, s, scan["counts"], on_line=on_line, stop=stop)
             finished.append(engine)
             others = [names[e] for e in ENGINES if e not in finished]
             emit("status", {"phase": "finished", "engine": engine,
-                            "text": f"{names[engine]} finished" + (f"; {others[0]} still running" if others and not sequential else "")})
+                            "text": f"{names[engine]} finished" + (f"; {others[0]} still running" if others else "")})
         except Exception as ex:  # reported to the caller
             errors.append(f"{engine}: {ex}")
 
-    if sequential:
-        for e in ENGINES:
-            go(e)
-            if errors or (stop is not None and stop.is_set()):
-                break
-    else:
-        threads = [threading.Thread(target=go, args=(e,)) for e in ENGINES]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+    # Both engines run at the same time, on the same workload.
+    emit("status", {"phase": "running", "text": "Running RocksDB and RangeReduce"})
+    threads = [threading.Thread(target=go, args=(e,)) for e in ENGINES]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
     if errors:
         raise RuntimeError("; ".join(errors))
-    return assemble(s, scan, summaries, label=label, extra={"mode": "sequential" if sequential else "side by side"})
+    return assemble(s, scan, summaries, label=label)
 
 
 def settings_from_args(a):
@@ -493,7 +483,6 @@ def main():
         p.add_argument("--rr", help="RangeReduce checkout (uses its bin/working_version and bin/tectonic-cli)")
         p.add_argument("--binary", help="path to the patched working_version")
         p.add_argument("--tectonic", help="path to tectonic-cli")
-        p.add_argument("--parallel", action="store_true", help="run both engines at once (faster; timings less clean)")
 
     r = sub.add_parser("run", aliases=["record"], help="run one workload on both engines")
     common(r)
@@ -520,7 +509,7 @@ def main():
     a = ap.parse_args()
     binary, tectonic = find_tools(a.rr, a.binary, a.tectonic)
     log = lambda kind, p: print(p.get("text"), flush=True) if kind == "status" else None
-    run = record(settings_from_args(a), binary, tectonic, label=a.label, sequential=not a.parallel, on_event=log)
+    run = record(settings_from_args(a), binary, tectonic, label=a.label, on_event=log)
     if a.out:
         Path(a.out).write_text(json.dumps(run, separators=(",", ":")))
     print(f"{'':34}{'RocksDB':>14}{'RangeReduce':>14}")

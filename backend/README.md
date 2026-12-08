@@ -30,18 +30,16 @@ here. Intel Macs and Windows use Docker, built locally from this repo.
 
 ```sh
 ./start.sh                  # native binaries if present, otherwise Docker; opens http://localhost:8765
-./start.sh --sequential     # make "one after the other" the default for live runs
 PORT=9000 ./start.sh        # another port
 ```
 
 Without native binaries, `start.sh` runs `docker build -t rrdemo .` and `docker run -p 8765:8765 rrdemo`
 (the first build downloads Python's base image from Docker Hub). On Windows, use `start.ps1` (Docker)
-or WSL with `./start.sh`. The page can also choose per run whether the engines run together or one
-after the other.
+or WSL with `./start.sh`.
 
-Side by side is faster and nicer to watch, but the two engines share the machine, so latency and
-throughput include contention. Counts (entries read, bytes written, debt, space amplification)
-are not affected. Use `--sequential` for runs you want to quote timings from.
+Both engines run at the same time on the same workload. They share the machine, so latency and
+throughput include some contention; counts (entries read, bytes written, debt, space
+amplification) are not affected.
 
 ## Running a workload from the command line
 
@@ -51,7 +49,7 @@ python3 backend/rrdemo.py run --size-mb 64 --rq 300 --sel 0.1 -T 4  # any mix an
 python3 backend/rrdemo.py run --spec my.spec.json                   # any tectonic spec
 ```
 
-It runs both engines one after the other (`--parallel` for both at once) with the binaries for this
+It runs both engines at the same time with the binaries for this
 machine (`--binary`/`--tectonic` to override), prints a comparison, and deletes everything. Add
 `--out run.json` if you want the run's data in a file of your choosing.
 
@@ -71,4 +69,6 @@ the driver.
 The form becomes a tectonic spec with the same shape as RangeReduce's `scripts/generate_specs.py`:
 a load phase of unique inserts, then updates, deletes and range queries interleaved. Skewed range
 queries start from Normal(0.5, 0.06) over the key range, so about 80% of them start in the middle
-15% of the keys. Choose **Custom tectonic spec** to write any spec; it runs live only.
+15% of the keys. **Custom phases…** builds a workload from form fields instead: each phase adds new
+data, updates, deletes, point queries and range queries, and becomes one tectonic group (`tectonicOf` in
+`js/real.js`). For a hand-written spec, use the command line: `rrdemo.py run --spec my.spec.json`.

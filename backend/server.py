@@ -3,7 +3,6 @@
 RocksDB and RangeReduce, using the binaries shipped in backend/bin/.
 
   python3 backend/server.py                 # then open http://localhost:8765
-  python3 backend/server.py --sequential    # one engine at a time (cleaner timings)
 
 Standard library only.
 """
@@ -47,8 +46,7 @@ def find_binaries(args):
 
 
 class Job:
-    def __init__(self, settings, label, sequential):
-        self.sequential = sequential
+    def __init__(self, settings, label):
         self.settings = rrdemo.normalize(settings)
         self.id = rrdemo.run_id(self.settings)
         self.label = label
@@ -74,15 +72,14 @@ class State:
     job = None
     lock = threading.Lock()
     binary = tectonic = None
-    sequential = False
 
 
 def run_job(job):
     try:
         run = rrdemo.record(job.settings, State.binary, State.tectonic, label=job.label,
-                            sequential=job.sequential, on_event=job.emit, stop=job.stop)
+                            on_event=job.emit, stop=job.stop)
         job.result = run          # kept in memory for /api/result only; nothing is written to disk
-        job.emit("done", {"id": run["id"], "mode": run.get("mode")})
+        job.emit("done", {"id": run["id"]})
     except Exception as ex:
         traceback.print_exc()
         job.emit("failed", {"text": "Stopped" if job.stop.is_set() else str(ex)})
@@ -130,7 +127,7 @@ class Handler(SimpleHTTPRequestHandler):
             job = State.job
             return self.send_json({"ok": True, "platform": platform_tag(),
                                    "binary": State.binary.name, "busy": bool(job and not job.finished),
-                                   "job": job.id if job else None, "sequential": State.sequential})
+                                   "job": job.id if job else None})
         if u.path == "/api/events":
             return self.events(q.get("id", [None])[0])
         if u.path == "/api/result":
@@ -148,15 +145,13 @@ class Handler(SimpleHTTPRequestHandler):
             with State.lock:
                 if State.job and not State.job.finished:
                     return self.send_json({"error": "A run is already in progress", "job": State.job.id}, 409)
-                seq = body.get("sequential")
                 try:
-                    job = Job(body.get("settings") or {}, body.get("label"),
-                              State.sequential if seq is None else bool(seq))
+                    job = Job(body.get("settings") or {}, body.get("label"))
                 except Exception as ex:
                     return self.send_json({"error": f"Bad settings: {ex}"}, 400)
                 State.job = job
                 threading.Thread(target=run_job, args=(job,), daemon=True).start()
-            return self.send_json({"id": job.id, "sequential": job.sequential})
+            return self.send_json({"id": job.id})
         if u.path == "/api/stop":
             job = State.job
             if job and not job.finished:
@@ -203,13 +198,8 @@ def main():
     ap.add_argument("--binary")
     ap.add_argument("--tectonic")
     ap.add_argument("--rr", help="a RangeReduce checkout to take binaries from")
-    ap.add_argument("--sequential", action="store_true",
-                    default=os.environ.get("RRDEMO_SEQUENTIAL", "") not in ("", "0"),
-                    help="by default, run the engines one after the other (the page can choose per run; "
-                         "also RRDEMO_SEQUENTIAL=1)")
     a = ap.parse_args()
     State.binary, State.tectonic = find_binaries(a)
-    State.sequential = a.sequential
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     print(f"RangeReduce demo: http://localhost:{a.port}  (binaries: {State.binary.parent})", flush=True)
     try:

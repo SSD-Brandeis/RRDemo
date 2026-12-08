@@ -365,6 +365,24 @@
       this.maybeCompact();
       return out;
     }
+    /** What rq(a, b) would read and decide right now, without changing anything. */
+    peek(a, b) {
+      const pr = this.probe(a, b);
+      const runs = [this.bufferRun(a, b)];
+      for (let i = 0; i < this.levels.length; i++) {
+        const { lo, hi } = pr.per[i]; const fs = this.levels[i].files;
+        for (let x = lo; x < hi; x++) { const f = fs[x]; const l = lowerBound(f.k, f.n, a), h = upperBound(f.k, f.n, b); if (h > l) runs.push(sliceRun(f, l, h)); }
+      }
+      const res = mergeRuns(runs, true);
+      let readN = 0; for (const r of runs) readN += r.n;
+      const { merges, info } = this.plan(a, b, pr.per);
+      let sloSkipped = false, estMs = 0;
+      if (this.sloOn && merges.length) {
+        estMs = pr.seeks * this.cfg.seekMs + 2 * pr.bytes / (Math.max(this.cfg.readMBps, this.cfg.writeMBps) * 1000);
+        if (estMs > this.cfg.sloMs) { sloSkipped = true; merges.length = 0; }
+      }
+      return { a, b, per: pr.per, files: pr.seeks, readEntries: readN, results: res.n, wasteEntries: readN - res.n, merges, info, sloSkipped, estMs, sloMs: this.cfg.sloMs };
+    }
     sampleTrace(a, b, pr) {
       // the first few distinct keys in range, with every version found per level
       const levels = []; const keys = new Set();

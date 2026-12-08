@@ -29,17 +29,67 @@ window.RRReal = (function () {
     const workload = p.spec ? { spec: p.spec } : { size_mb: p.K / 16, skew: p.dist === 'hot' ? 'hot' : 'uniform', upd: p.upd, dele: p.del, rq: p.rq, sel: p.sel };
     return { workload, lsm, samples: 150 };
   }
-  /** The tectonic spec rrdemo.build_spec() makes for these settings, to start a custom spec from. */
-  function specOf(st) {
-    const w = st.workload, l = st.lsm, n = Math.round(w.size_mb * 1048576 / l.entry_size);
-    const kl = Math.max(4, Math.round(l.entry_size * l.key_frac)), vl = Math.max(1, l.entry_size - kl);
-    const writes = Math.round(w.upd * n), dels = Math.round(writes * w.dele), ups = writes - dels;
-    const mixed = {};
-    if (ups) mixed.updates = { op_count: ups, val: { uniform: { len: vl } }, selection: { uniform: { min: 0, max: 1 } } };
-    if (dels) mixed.point_deletes = { op_count: dels, selection: { uniform: { min: 0, max: 1 } } };
-    if (w.rq) { mixed.range_queries = { op_count: w.rq, selectivity: w.sel, range_format: 'StartEnd' }; if (w.skew === 'hot') mixed.range_queries.selection = { normal: { mean: 0.5, std_dev: 0.06 } }; }
-    return { sections: [{ groups: [{ inserts: { op_count: n, key: { uniform: { len: kl } }, val: { uniform: { len: vl } } } }, mixed] }] };
+  /** The tectonic spec for the page's custom phases: one group per phase, run in order; tectonic mixes the
+      operations inside a group. Updates and deletes are per key inserted so far; skewed phases pick keys from
+      Normal(0.5, 0.06), as the skewed preset does. */
+  function tectonicOf(phases) {
+    const E = LSM.entry_size, kl = Math.max(4, Math.round(E * LSM.key_frac)), vl = Math.max(1, E - kl);
+    let keys = 0; const groups = [];
+    for (const x of phases) {
+      const ins = Math.round(x.mb * 1048576 / E); keys += ins;
+      const pick = x.dist === 'hot' ? { normal: { mean: 0.5, std_dev: 0.06 } } : { uniform: { min: 0, max: 1 } };
+      const g = {}, upd = Math.round(x.upd * keys), del = Math.round(x.del * keys);
+      if (ins) g.inserts = { op_count: ins, key: { uniform: { len: kl } }, val: { uniform: { len: vl } } };
+      if (upd) g.updates = { op_count: upd, val: { uniform: { len: vl } }, selection: pick };
+      if (del) g.point_deletes = { op_count: del, selection: pick };
+      if (x.pq) g.point_queries = { op_count: x.pq, selection: pick };
+      if (x.rq) g.range_queries = Object.assign({ op_count: x.rq, selectivity: x.sel, range_format: 'StartEnd' }, x.dist === 'hot' ? { selection: pick } : {});
+      if (Object.keys(g).length) groups.push(g);
+    }
+    return { sections: [{ groups }] };
   }
+
+  // ------------------------------------------------------------ how long a live run will take
+  // A rough model fitted to measured runs of the shipped binaries: each write (insert, update,
+  // delete) costs ~130 µs including the flushes and compactions it causes, a range query
+  // ~0.4 µs per entry it scans, tectonic ~3 µs per operation. `speed` rescales it to this
+  // machine after each finished run (kept in memory only).
+  const COST = { write: 130e-6, scan: 0.4e-6, point: 20e-6, gen: 3e-6, start: 3, together: 1.15 };
+  const EPL = 32 * 1024 / 2;              // RangeReduce merges only if each level holds >= half a file (B·P/2 entries) of the range
+  let speed = 1;
+  function shapeOf(st) {
+    const w = st.workload, l = st.lsm;
+    if (!w.spec) {
+      const n = Math.round(w.size_mb * 1048576 / l.entry_size), writes = n + Math.round(w.upd * n);
+      return { n, writes, pq: 0, ops: writes + w.rq, scan: w.rq * w.sel * n, perRq: w.sel * n, entry: l.entry_size };
+    }
+    let n = 0, writes = 0, rq = 0, pq = 0, scan = 0, perRq = 0;
+    const num = v => typeof v === 'number' ? v : 0;
+    for (const sec of w.spec.sections || []) for (const g of sec.groups || []) {
+      if (g.inserts) { n += num(g.inserts.op_count); writes += num(g.inserts.op_count); }
+      for (const k of ['updates', 'point_deletes', 'merges']) if (g[k]) writes += num(g[k].op_count);
+      if (g.point_queries) pq += num(g.point_queries.op_count);
+      if (g.range_queries) { const c = num(g.range_queries.op_count), s = typeof g.range_queries.selectivity === 'number' ? g.range_queries.selectivity : 0.01; rq += c; scan += c * s * n; perRq = Math.max(perRq, s * n); }
+    }
+    return { n, writes, pq, ops: writes + rq + pq, scan, perRq, entry: st.lsm.entry_size };
+  }
+  /** Estimated wall time (s) and disk use (bytes) of a live run, and whether RangeReduce is likely to merge. */
+  function estimate(st) {
+    const s = shapeOf(st);
+    const engine = s.writes * COST.write + s.pq * COST.point + s.scan * 1.1 * COST.scan + COST.start;
+    const seconds = (s.ops * COST.gen + COST.together * engine) * speed;   // both engines at once
+    const disk = s.ops * (s.entry + 6) + 2 * s.n * s.entry * 1.5;
+    return { seconds, disk, perRq: s.perRq, merges: !s.scan || s.perRq >= 2 * EPL };
+  }
+  function calibrate(run) {
+    if (!run || !run.engines) return;
+    const t = KINDS.map(k => (run.engines[k].end || {}).t || 0); if (!t[0] || !t[1]) return;
+    const actual = Math.max(t[0], t[1]) / 1000;
+    const s = shapeOf(run.settings), engine = s.writes * COST.write + s.scan * 1.1 * COST.scan + COST.start;
+    const predicted = COST.together * engine;
+    if (predicted > 5) speed = Math.min(20, Math.max(0.05, speed * 0.4 + (actual / predicted) * 0.6));
+  }
+  const calibrated = () => speed !== 1;
 
   // ------------------------------------------------------------ run data
   const emptyEngine = () => ({ samples: { op: [], t: [], debt: [], pending: [], sst: [], live: [], sa: [], cr: [], cw: [], fw: [], rrw: [], files: [] }, ops: [], rq: { read: [], ret: [], us: [], rr: [], rrw: [] }, trees: [], rrfiles: {}, end: null, settled: null });
@@ -91,18 +141,18 @@ window.RRReal = (function () {
     V.empty = null; V.error = null;
     if (!S.api) await probe();
     if (!S.api) { V.run = null; V.empty = 'noserver'; changed(); return false; }
-    return startLive(settingsOf(p), opts.label, opts.sequential);
+    return startLive(settingsOf(p), opts.label);
   }
-  async function startLive(st, label, sequential) {
+  async function startLive(st, label) {
     V.status = 'Starting…'; changed();
     let r, j;
-    const body = { settings: st, label }; if (typeof sequential === 'boolean') body.sequential = sequential;
+    const body = { settings: st, label };
     try { r = await fetch(S.api + '/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); j = await r.json(); }
     catch (e) { V.error = 'Lost the local server. Is it still running?'; await probe(); changed(); return false; }
     if (!r.ok) { V.error = j.error || 'The server refused the run.'; changed(); return false; }
     V.run = { id: j.id, label: label || '', settings: st, total_ops: 0, load_ops: 0, rqs: [], rqOps: [], entry_bytes: st.lsm.entry_size, engines: { rocksdb: emptyEngine(), rangereduce: emptyEngine() }, levelList: [], created: new Date().toISOString(), machine: { os: 'this machine' } };
     for (const k of KINDS) V.run.engines[k].rqFiles = {};
-    V.src = 'live'; V.live = true; V.playing = true; V.sequential = !!j.sequential;
+    V.src = 'live'; V.live = true; V.playing = true;
     const es = new EventSource(S.api + '/api/events?id=' + encodeURIComponent(j.id)); V.es = es;
     const on = (name, fn) => es.addEventListener(name, ev => { fn(JSON.parse(ev.data)); changed(); });
     on('status', d => { V.status = d.text; });
@@ -123,6 +173,7 @@ window.RRReal = (function () {
       es.close(); V.es = null;
       try { const rr = await fetch(S.api + '/api/result?id=' + encodeURIComponent(j.id), { cache: 'no-store' }); if (rr.ok) { V.run = prepare(await rr.json()); } } catch (e) { /* keep the streamed data */ }
       V.live = false; V.src = 'live-done'; V.cur = V.run.total_ops; V.playing = false; V.status = '';
+      calibrate(V.run);
       changed();
     });
     on('failed', d => { es.close(); V.es = null; V.live = false; V.playing = false; V.error = d.text === 'Stopped' ? null : d.text; V.status = d.text === 'Stopped' ? 'Stopped' : ''; });
@@ -186,7 +237,7 @@ window.RRReal = (function () {
     const now = performance.now(); if (!force && now - V.lastStats < 400) return; V.lastStats = now;
     const run = V.run, E = run.entry_bytes || 128, L0 = run.load_ops, work = run.total_ops - L0;
     const pct = progress();
-    $('#w-bar').style.width = (pct * 100).toFixed(1) + '%'; $('#w-pct').textContent = (pct * 100).toFixed(0) + '%';
+    RR.setProgress(pct);
     const vs = KINDS.map(viewOf);
     const M = vs.map(v => {
       const q = v.e.rq, n = v.nrq, p = v.pt || {}, rd = sum(q.read, n), rt = sum(q.ret, n);
@@ -212,9 +263,7 @@ window.RRReal = (function () {
       ['Time', m => secf(m.t), null],
     ];
     const done = vs.map(v => Math.max(0, v.c - L0));
-    const where = (v, k) => !v.e.samples.op.length ? 'waiting to start' : v.c < L0 ? `loading the data, ${fmtN(v.c)} of ${fmtN(L0)} inserts` : v.fin ? 'finished' : `${fmtN(v.c - L0)} of ${fmtN(work)} workload operations`;
-    const cap = V.live ? `Live on this machine. ${KINDS.map((k, i) => `${NAME[k]}: ${where(vs[i], k)}`).join('; ')}. The numbers cover the workload after the initial load.`
-      : `After ${fmtN(Math.min(done[0], work))} of ${fmtN(work)} workload operations (the initial load is not counted). Lower value in bold.`;
+    const cap = `Total operations: ${fmtN(work)}`;
     $('#w-stats').innerHTML = `<caption>${esc(cap)}</caption><thead><tr><th></th>${KINDS.map(k => `<th>${sw(k)}${esc(NAME[k])}</th>`).join('')}</tr></thead><tbody>` +
       rows.map(([label, f, key]) => {
         const vals = key ? M.map(m => m[key]) : null; const best = vals && vals.every(isFinite) ? Math.min(...vals) : null; const tie = vals && vals.every(x => x === vals[0]);
@@ -251,12 +300,11 @@ window.RRReal = (function () {
     if (V.live) {
       const st = (V.status || '').replace(/\.$/, '');
       el.className = 'real-note';
-      el.innerHTML = `<b>Running live on this machine.</b> ${st ? esc(st) + '. ' : ''}${V.sequential ? 'The engines run one after the other, so neither slows the other down.' : 'Both engines run at the same time and share the machine, so their latencies and throughput include contention.'}`;
+      el.innerHTML = `${st ? `<b>${esc(st)}.</b> ` : ''}Both engines share this machine, so latency and throughput include contention.`;
       return;
     }
     if (!run) { el.className = 'real-note'; el.textContent = V.status || ''; return; }
-    const how = run.mode === 'side by side' ? 'Both engines ran at the same time on the same tectonic workload.' : 'Both engines ran the same tectonic workload, one after the other.';
-    el.className = 'real-note'; el.innerHTML = `<b>Measured live on RocksDB 8.5 and ${esc(RR.DEMO.name)}</b>${run.label ? `: ${esc(run.label)}` : ''}, on ${esc(run.machine ? `${run.machine.os} ${run.machine.cpu || ''}`.trim() : 'this machine')}. ${how} Nothing is saved; the results stay here until the next run or a reload.`;
+    el.className = 'real-note'; el.innerHTML = `RocksDB 8.5 and ${esc(RR.DEMO.name)}${run.label ? ` (${esc(run.label)})` : ''} on ${esc(run.machine ? `${run.machine.os} ${run.machine.cpu || ''}`.trim() : 'this machine')}, run side by side on the same tectonic workload. Each box is an SST file: its width is the file's key range, its height how many entries it holds.`;
   }
 
   function loop(now) {
@@ -274,5 +322,5 @@ window.RRReal = (function () {
   }
 
   function init(h) { host = h; requestAnimationFrame(loop); }
-  return { init, probe, state: S, view: V, settingsOf, specOf, start, stop, reset, play, pause, finish, status, draw, stats, note };
+  return { init, probe, state: S, view: V, settingsOf, tectonicOf, estimate, calibrated, start, stop, reset, play, pause, finish, status, draw, stats, note };
 })();
