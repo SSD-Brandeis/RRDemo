@@ -252,7 +252,7 @@ window.RRReal = (function () {
       ['Range query latency, mean', m => isFinite(m.lat) ? msf(m.lat) : '–', 'lat'],
       ['Range query latency, 99th percentile', m => m.n ? msf(m.p99) : '–', 'p99'],
       ['Range queries that merged', (m, k) => k === 'rocksdb' ? '–' : `${fmtN(m.trig)} (${m.n ? Math.round(m.trig / m.n * 100) : 0}%)`, null],
-      ['Data written back by range queries', (m, k) => k === 'rocksdb' ? '–' : fmtB(m.rrw), null],
+      ['Data written by range queries', (m, k) => k === 'rocksdb' ? '–' : fmtB(m.rrw), null],
       ['Data written by compactions', m => fmtB(m.cw), 'cw'],
       ['Data written by flushes', m => fmtB(m.fw), null],
       ['Total data written', m => fmtB(m.total), 'total'],

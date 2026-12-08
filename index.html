@@ -78,11 +78,11 @@
     <figure class="duo" id="duo" aria-label="RocksDB and RangeReduce answering the same four range queries">
       <div class="duo-head">
         <ul class="legend" aria-label="Legend">
-          <li><i class="lg-cell">7</i><span>Current version</span></li>
+          <li><i class="lg-cell">7</i><span>Valid version</span></li>
           <li><i class="lg-cell old">7</i><span>Stale version</span></li>
           <li><i class="lg-cell tomb">&times;</i><span>Tombstone (deleted key)</span></li>
-          <li><i class="lg-cell cross">7</i><span>Discarded by the merge</span></li>
-          <li><i class="lg-cell rr">7</i><span>Written back</span></li>
+          <li><i class="lg-cell cross">7</i><span>Invalidated by new version</span></li>
+          <li><i class="lg-cell rr">7</i><span>Written by range query</span></li>
           <li><i class="lg-band"></i><span>Query range</span></li>
         </ul>
         <div class="duo-ctl">
@@ -173,8 +173,8 @@
     <div class="pane" id="pane-res" data-tab="wl" hidden>
       <p class="real-note real-only" id="real-note" hidden></p>
       <div class="restool">
-        <p class="treekey sim-only"><span><i id="key-live"></i>Live data</span><span><i class="k-stale"></i>Stale data</span><span><i class="k-rq"></i>Written back</span></p>
-        <p class="treekey real-only" hidden><span><i id="key-live-real"></i>SST files</span><span><i class="k-stale"></i>Tombstones</span><span><i class="k-rq"></i>Written back</span></p>
+        <p class="treekey sim-only"><span><i id="key-live"></i>Live data</span><span><i class="k-stale"></i>Stale data</span><span><i class="k-rq"></i>Written by range query</span></p>
+        <p class="treekey real-only" hidden><span><i id="key-live-real"></i>SST files</span><span><i class="k-stale"></i>Tombstones</span><span><i class="k-rq"></i>Written by range query</span></p>
         <div class="rt-ctl">
           <button type="button" class="btn btn-sm xq-toggle sim-only" id="xq-toggle" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-range"/></svg>Try a range query</button>
           <button type="button" class="btn btn-sm sim-only" id="w-speed" title="Click to change the speed"><svg class="ico" aria-hidden="true"><use href="#i-speed"/></svg><span>Speed 1×</span></button>
