@@ -22,19 +22,22 @@ real engines, not the in-browser simulator. A real run comes from one of two pla
 | `build/build.sh` | Builds both binaries from pinned commits (last resort; CI uses it). |
 | `build/Dockerfile.source` | The same build, in Docker. |
 
-Platforms: `linux-x86_64` is included now. `linux-arm64` and `darwin-arm64` come from the
-**Build binaries** workflow (Actions tab → Run workflow), which builds on GitHub's runners,
-checks each binary on a small workload and commits it here. Intel Macs and Windows use Docker.
+Platforms: `darwin-arm64`, `linux-x86_64` and `linux-arm64`. They come from the **Build binaries**
+workflow, which builds on GitHub's runners, checks each binary on a small workload and commits it
+here. Intel Macs and Windows use Docker, built locally from this repo.
 
 ## Running it
 
 ```sh
 ./start.sh                  # native binaries if present, otherwise Docker; opens http://localhost:8765
-./start.sh --sequential     # run the engines one after the other instead of side by side
-docker run --rm -p 8765:8765 ghcr.io/ssd-brandeis/rrdemo   # once the Docker workflow has published it
+./start.sh --sequential     # make "one after the other" the default for live runs
+PORT=9000 ./start.sh        # another port
 ```
 
-On Windows, use `start.ps1` (Docker) or WSL with `./start.sh`.
+Without native binaries, `start.sh` runs `docker build -t rrdemo .` and `docker run -p 8765:8765 rrdemo`
+(the first build downloads Python's base image from Docker Hub). On Windows, use `start.ps1` (Docker)
+or WSL with `./start.sh`. The page can also choose per run whether the engines run together or one
+after the other.
 
 Side by side is faster and nicer to watch, but the two engines share the machine, so latency and
 throughput include contention. Counts (entries read, bytes written, debt, space amplification)
