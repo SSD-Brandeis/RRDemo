@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RangeReduce: Query-Driven LSM Compactions</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<!-- line icons, drawn for this demo: 24x24, 1.5px strokes -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-data" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7" ry="2.6"/><path d="M5 5.5v13c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6v-13"/><path d="M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 3.5v4.2h4.2"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-range" viewBox="0 0 24 24"><path d="M2.5 12h19"/><path d="M8 6.5h-1.5v11H8"/><path d="M16 6.5h1.5v11H16"/><path d="M9.5 9.5h5M9.5 14.5h5"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+    <symbol id="i-read" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-stale" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5.5M14 11v5.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7"/><path d="M12 13.5V10M10 3h4M12 3v3.5M18 6.5l1.5-1.5"/></symbol>
+    <symbol id="i-write" viewBox="0 0 24 24"><path d="M12 4v10"/><path d="M8 10.5l4 4 4-4"/><path d="M4 15v5h16v-5"/></symbol>
+    <symbol id="i-space" viewBox="0 0 24 24"><path d="M12 4l9 4.5-9 4.5-9-4.5z"/><path d="M3 12.5l9 4.5 9-4.5"/><path d="M3 16.5l9 4.5 9-4.5"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><rect x="8.5" y="4" width="7" height="3"/><rect x="5.5" y="10.5" width="13" height="3"/><rect x="2.5" y="17" width="19" height="3"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="M7.5 15l4-4.5 3 3 5-6"/></symbol>
+    <symbol id="i-watch" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M4 5h16v11H9.5L5 20v-4H4z"/><path d="M8 9h8M8 12.5h5"/></symbol>
+    <symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="17" cy="16.6" r=".9"/><path d="M6.5 16.6h5"/></symbol>
+    <symbol id="i-ram" viewBox="0 0 24 24"><path d="M2.5 7h19v9h-19z"/><path d="M5.5 9.5h3v4h-3zM10.5 9.5h3v4h-3zM15.5 9.5h3v4h-3z"/><path d="M5 16v2.5M8 16v2.5M11 16v2.5M14 16v2.5M17 16v2.5M20 16v2.5"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.6" height="14" rx=".8"/><rect x="13.9" y="5" width="3.6" height="14" rx=".8"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 3.5v4.2h4.2"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M10 7l5 5-5 5"/></symbol>
+  </defs>
+</svg>
+
+<header class="title" id="top">
+  <svg class="mark" viewBox="0 0 86 64" aria-hidden="true">
+    <rect x="26" y="6" width="34" height="9" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+    <rect x="14" y="26" width="58" height="9" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+    <rect x="2" y="46" width="82" height="9" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+    <rect x="37" y="46" width="12" height="9" fill="#ff1744"/>
+    <rect x="35" y="1" width="16" height="59" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="3 2"/>
+  </svg>
+  <h1><span class="l1"><span data-name>RangeReduce</span>:</span> <span class="l2">Query-Driven LSM Compactions</span></h1>
+  <p class="venue"><a href="https://ieeexplore.ieee.org/document/11629347" target="_blank" rel="noopener">Published at ICDE&rsquo;26</a></p>
+</header>
+
+<nav class="nav" aria-label="Sections">
+  <div class="wrap">
+    <a class="brand" href="#top" data-name>RangeReduce</a>
+    <ul>
+      <li><a href="#overview">Overview</a></li>
+      <li><a href="#action"><span data-name>RangeReduce</span> in Action</a></li>
+      <li><a href="#paper">Paper</a></li>
+    </ul>
+  </div>
+</nav>
+
+<!-- ============================== OVERVIEW ============================== -->
+<section class="section overview" id="overview">
+  <div class="wrap">
+    <div class="col wide">
+      <p>Log-structured merge (LSM) trees are widely adopted by modern key-value stores as they offer high write throughput and tunable read performance. LSM-trees batch writes in a memory buffer and apply them out of place, so updates and deletes leave stale versions across levels. Later, a special operation, compaction, merges data between two adjacent levels to remove stale versions and reclaim disk space. <i>Range queries</i> (RQs) pay the highest cost because of this design and the way they are processed.
+      For an RQ, an LSM-tree (i) reads data from every level that overlaps the range, (ii) merges the sorted runs, and (iii) discards invalid versions, just like a compaction. Yet the merged result is dropped after it is returned to the application. Stale entries stay on disk, and every subsequent query over the range repeats the same amount of work.
+      <b><span data-name>RangeReduce</span></b> treats RQs as compaction hints. It writes the merged result to the deepest participating level and removes the range from the shallower levels. A lightweight check decides when to do so by comparing the metadata of each participating level against three conditions: (i) every level must hold at least half a file of the range, (ii) every level must hold at least <i>&rho;</i> (default 1/<i>T</i>) of the next level&rsquo;s data, and (iii) the write-back must not violate the latency SLO. <span data-name>RangeReduce</span> thereby reduces compaction debt, accelerates subsequent RQs, and lowers space amplification.</p>
+    </div>
+  </div>
+</section>
+
+<!-- the example: same dark as the title section -->
+<section class="example" id="example">
+  <div class="wrap">
+    <figure class="duo" id="duo" aria-label="RocksDB and RangeReduce answering the same four range queries">
+      <div class="duo-head">
+        <ul class="legend" aria-label="Legend">
+          <li><i class="lg-cell">7</i><span>Current version</span></li>
+          <li><i class="lg-cell old">7</i><span>Stale version</span></li>
+          <li><i class="lg-cell tomb">&times;</i><span>Tombstone (deleted key)</span></li>
+          <li><i class="lg-cell cross">7</i><span>Discarded by the merge</span></li>
+          <li><i class="lg-cell rr">7</i><span>Written back</span></li>
+          <li><i class="lg-band"></i><span>Query range</span></li>
+        </ul>
+        <div class="duo-ctl">
+          <button type="button" class="icon-btn" id="duo-play" aria-label="Pause the animation" title="Pause"><svg class="ico fill" aria-hidden="true"><use href="#i-pause"/></svg></button>
+          <button type="button" class="icon-btn" id="duo-restart" aria-label="Start over from the first range query" title="Start over"><svg class="ico" aria-hidden="true"><use href="#i-restart"/></svg></button>
+        </div>
+      </div>
+      <div class="duo-boards">
+        <div class="duo-side" aria-hidden="true">
+          <div class="side-box" id="side-ram"><span><svg class="ico"><use href="#i-ram"/></svg>RAM</span></div>
+          <div class="side-box" id="side-disk"><span><svg class="ico"><use href="#i-disk"/></svg>disk</span></div>
+        </div>
+        <div class="duo-col">
+          <h3><span>RocksDB</span></h3>
+          <div class="toy-board" id="board-rocks" aria-hidden="true"></div>
+        </div>
+        <div class="duo-col">
+          <h3><span data-name>RangeReduce</span></h3>
+          <div class="toy-board" id="board-rr" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="duo-msgs" id="duo-msgs" aria-live="polite"></div>
+    </figure>
+
+  </div>
+</section>
+
+<!-- ============================== IN ACTION ============================== -->
+<section class="section action" id="action">
+  <div class="wrap">
+   <div class="inaction">
+    <aside class="vrail-col">
+      <h3 class="flow-h">Steps</h3>
+      <ol class="vrail" id="vrail">
+        <li data-k="work"><button type="button"><span class="num">1</span><span class="lbl">Configure a workload</span></button></li>
+        <li data-k="tune"><button type="button"><span class="num">2</span><span class="lbl">Tune the LSM</span></button></li>
+        <li data-k="run"><button type="button"><span class="num">3</span><span class="lbl">Run the workload</span></button></li>
+        <li data-k="res"><button type="button"><span class="num">4</span><span class="lbl">Compare results</span></button></li>
+      </ol>
+    </aside>
+    <div class="inaction-main">
+    <ol class="hsteps">
+      <li><button type="button" class="hstep" id="hs-work" aria-expanded="false" aria-controls="pane-work">
+        <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-data"/></svg></span><span class="hs-txt"><b>Workload</b><small id="hs-work-sum"></small></span>
+        <span class="chev" aria-hidden="true"><svg class="ico"><use href="#i-chev"/></svg></span></button></li>
+      <li><button type="button" class="hstep" id="hs-tune" aria-expanded="false" aria-controls="pane-tune">
+        <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-tune"/></svg></span><span class="hs-txt"><b>LSM tuning</b><small id="hs-tune-sum"></small></span>
+        <span class="chev" aria-hidden="true"><svg class="ico"><use href="#i-chev"/></svg></span></button></li>
+      <li><button type="button" class="hstep run" id="w-run">
+        <span class="num play"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg></span><span class="hs-txt"><b id="hs-run-label">Run the workload</b><small id="hs-run-sum">On both engines</small></span></button></li>
+      <li><button type="button" class="hstep" id="hs-res" aria-expanded="false" aria-controls="pane-res" disabled>
+        <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg></span><span class="hs-txt"><b>Compare results</b><small id="hs-res-sum">Run the workload first</small></span>
+        <span class="chev" aria-hidden="true"><svg class="ico"><use href="#i-chev"/></svg></span></button></li>
+    </ol>
+
+    <div class="pane" id="pane-work" hidden>
+      <div class="igs">
+        <label class="ig wide"><span>Start from</span><select id="w-preset"></select></label>
+        <label class="ig"><span>Unique data</span><select id="w-size"><option value="4096">256 MB</option><option value="8192">512 MB</option><option value="16384">1 GB</option></select></label>
+        <div class="ig"><span>Range-query keys</span><div class="seg" role="group" aria-label="Where range queries land"><button type="button" data-dist="uniform" aria-pressed="true">Uniform</button><button type="button" data-dist="hot" aria-pressed="false">Skewed</button></div></div>
+        <label class="ig"><span>Updates per key</span><select id="w-upd"><option>0.1</option><option>0.5</option><option>1</option><option>1.5</option><option>2</option><option>3</option></select></label>
+        <label class="ig"><span>Deletes</span><select id="w-del"><option value="0">none</option><option value="0.1">10% of writes</option><option value="0.35">35% of writes</option></select></label>
+        <label class="ig"><span>Range queries</span><select id="w-rq"><option value="500">500</option><option value="1000">1,000</option><option value="2000">2,000</option><option value="4000">4,000</option><option value="8000">8,000</option></select></label>
+        <label class="ig"><span>Each range query covers</span><select id="w-sel"><option value="0.002">0.2% of the keys</option><option value="0.01">1% of the keys</option><option value="0.05">5% of the keys</option><option value="0.1">10% of the keys</option><option value="0.3">30% of the keys</option></select></label>
+      </div>
+      <p class="help" id="w-note"></p>
+    </div>
+
+    <div class="pane" id="pane-tune" hidden>
+      <div class="igs">
+        <label class="ig"><span>Size ratio <i>T</i></span><select id="t-T"><option>4</option><option selected>6</option><option>8</option><option>10</option></select></label>
+        <label class="ig"><span>RangeReduceRatio <i>&rho;</i></span><select id="t-rho"><option value="0.25">1/(4T)</option><option value="0.5">1/(2T)</option><option value="1" selected>1/T</option><option value="2">2/T</option></select></label>
+        <label class="ig"><span>Latency SLO</span><select id="t-slo"><option value="0" selected>off</option><option value="20">20 ms</option><option value="40">40 ms</option><option value="80">80 ms</option></select></label>
+      </div>
+      <p class="help">Buffer and files are 4 MB and entries 128 B, as in the paper. With an SLO, <span data-name>RangeReduce</span> skips any merge it estimates would push a query past the limit.</p>
+    </div>
+
+    <div class="pane" id="pane-res" hidden>
+      <div class="runrow">
+        <button type="button" class="btn" id="w-pause"></button>
+        <button type="button" class="btn" id="w-finish">Skip to the end</button>
+        <button type="button" class="btn" id="w-reset">Reset</button>
+        <div class="wprog"><span>Progress</span><div class="bar"><i id="w-bar"></i></div><span id="w-pct">0%</span></div>
+      </div>
+      <div class="twins" id="twins"></div>
+      <p class="treekey"><span><i id="key-live"></i>Live data</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Stale versions and tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>Bars on the right: how full each level is</span></p>
+      <div class="res-stats scrollx"><table class="booktabs" id="w-stats"></table></div>
+      <div class="chart-legend" id="w-legend"></div>
+      <div class="cards">
+        <div class="card"><h4>Stale data read by range queries</h4><div class="chart" id="p-waste"></div></div>
+        <div class="card"><h4>Compaction debt</h4><div class="chart" id="p-debt"></div></div>
+        <div class="card"><h4>Space amplification</h4><div class="chart" id="p-sa"></div></div>
+      </div>
+    </div>
+    </div>
+   </div>
+  </div>
+</section>
+<footer class="foot" id="paper">
+  <div class="wrap">
+    <div class="foot-main">
+      <p class="cite">Shubham Kaushik, Manos Athanassoulis, and Subhadeep Sarkar. <a href="https://ieeexplore.ieee.org/document/11629347" target="_blank" rel="noopener"><i>RangeReduce: Query-Driven LSM Compactions</i></a>. In <i>Proceedings of the IEEE International Conference on Data Engineering (ICDE)</i>, 2026.</p>
+      <a class="foot-logo-link" href="https://ssd-brandeis.github.io/" target="_blank" rel="noopener"><img class="foot-logo" src="images/ssd-lab-logo.png" width="120" height="120" alt="SSD Lab"></a>
+    </div>
+    <p class="copy">Copyright &copy; 2026 <a href="https://ssd-brandeis.github.io/" target="_blank" rel="noopener">SSD Lab</a>. All rights reserved.</p>
+  </div>
+</footer>
+
+<div class="tip" id="tip" hidden></div>
+<script src="js/engine.js"></script>
+<script src="js/common.js"></script>
+<script src="js/toy.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
