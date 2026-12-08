@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RangeReduce: Query-Driven LSM Compactions</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -120,6 +121,11 @@
       </ol>
     </aside>
     <div class="inaction-main">
+    <div class="modebar">
+      <span class="mb-l">Run on</span>
+      <div class="seg" role="group" aria-label="Run on"><button type="button" data-mode="sim" aria-pressed="true">Simulator</button><button type="button" data-mode="real" aria-pressed="false">Real RocksDB</button></div>
+      <span class="mb-status" id="mode-status">In your browser, instantly</span>
+    </div>
     <ol class="hsteps">
       <li><button type="button" class="hstep" id="hs-work" aria-expanded="false" aria-controls="pane-work">
         <span class="ico-c"><svg class="ico" aria-hidden="true"><use href="#i-data"/></svg></span><span class="hs-txt"><b>Workload</b><small id="hs-work-sum"></small></span>
@@ -136,13 +142,15 @@
 
     <div class="pane" id="pane-work" hidden>
       <div class="igs">
+        <label class="ig wide real-only" id="w-recorded-wrap" hidden><span>Recorded run</span><select id="w-recorded"></select></label>
         <label class="ig wide"><span>Start from</span><select id="w-preset"></select></label>
-        <label class="ig"><span>Unique data</span><select id="w-size"><option value="4096">256 MB</option><option value="8192">512 MB</option><option value="16384">1 GB</option></select></label>
-        <div class="ig"><span>Range-query keys</span><div class="seg" role="group" aria-label="Where range queries land"><button type="button" data-dist="uniform" aria-pressed="true">Uniform</button><button type="button" data-dist="hot" aria-pressed="false">Skewed</button></div></div>
-        <label class="ig"><span>Updates per key</span><select id="w-upd"><option>0.1</option><option>0.5</option><option>1</option><option>1.5</option><option>2</option><option>3</option></select></label>
-        <label class="ig"><span>Deletes</span><select id="w-del"><option value="0">none</option><option value="0.1">10% of writes</option><option value="0.35">35% of writes</option></select></label>
-        <label class="ig"><span>Range queries</span><select id="w-rq"><option value="500">500</option><option value="1000">1,000</option><option value="2000">2,000</option><option value="4000">4,000</option><option value="8000">8,000</option></select></label>
-        <label class="ig"><span>Each range query covers</span><select id="w-sel"><option value="0.002">0.2% of the keys</option><option value="0.01">1% of the keys</option><option value="0.05">5% of the keys</option><option value="0.1">10% of the keys</option><option value="0.3">30% of the keys</option></select></label>
+        <label class="ig full" id="w-spec-wrap" hidden><span>Tectonic spec (JSON)</span><textarea id="w-spec" rows="12" spellcheck="false" autocomplete="off"></textarea></label>
+        <label class="ig form-only"><span>Unique data</span><select id="w-size"><option value="1024">64 MB</option><option value="2048">128 MB</option><option value="4096">256 MB</option><option value="8192">512 MB</option><option value="16384">1 GB</option></select></label>
+        <div class="ig form-only"><span>Range-query keys</span><div class="seg" role="group" aria-label="Where range queries land"><button type="button" data-dist="uniform" aria-pressed="true">Uniform</button><button type="button" data-dist="hot" aria-pressed="false">Skewed</button></div></div>
+        <label class="ig form-only"><span>Updates per key</span><select id="w-upd"><option>0.1</option><option>0.5</option><option>1</option><option>1.5</option><option>2</option><option>3</option></select></label>
+        <label class="ig form-only"><span>Deletes</span><select id="w-del"><option value="0">none</option><option value="0.1">10% of writes</option><option value="0.35">35% of writes</option></select></label>
+        <label class="ig form-only"><span>Range queries</span><span class="pair"><select id="w-rq"><option value="500">500</option><option value="1000">1,000</option><option value="2000">2,000</option><option value="4000">4,000</option><option value="8000">8,000</option><option value="other">Other…</option></select><input type="number" id="w-rq-other" min="1" max="1000000" step="1" value="3000" aria-label="Number of range queries" hidden></span></label>
+        <label class="ig form-only"><span>Each range query covers</span><span class="pair"><select id="w-sel"><option value="0.002">0.2% of the keys</option><option value="0.01">1% of the keys</option><option value="0.05">5% of the keys</option><option value="0.1">10% of the keys</option><option value="0.3">30% of the keys</option><option value="other">Other…</option></select><span class="unit" id="w-sel-other-wrap" hidden><input type="number" id="w-sel-other" min="0.0001" max="100" step="any" value="2" aria-label="Percent of the keys each range query covers">%</span></span></label>
       </div>
       <p class="help" id="w-note"></p>
     </div>
@@ -151,9 +159,10 @@
       <div class="igs">
         <label class="ig"><span>Size ratio <i>T</i></span><select id="t-T"><option>4</option><option selected>6</option><option>8</option><option>10</option></select></label>
         <label class="ig"><span>RangeReduceRatio <i>&rho;</i></span><select id="t-rho"><option value="0.25">1/(4T)</option><option value="0.5">1/(2T)</option><option value="1" selected>1/T</option><option value="2">2/T</option></select></label>
-        <label class="ig"><span>Latency SLO</span><select id="t-slo"><option value="0" selected>off</option><option value="20">20 ms</option><option value="40">40 ms</option><option value="80">80 ms</option></select></label>
+        <label class="ig sim-only"><span>Latency SLO</span><select id="t-slo"><option value="0" selected>off</option><option value="20">20 ms</option><option value="40">40 ms</option><option value="80">80 ms</option></select></label>
       </div>
-      <p class="help">Buffer and files are 4 MB and entries 128 B, as in the paper. With an SLO, <span data-name>RangeReduce</span> skips any merge it estimates would push a query past the limit.</p>
+      <p class="help sim-only">Buffer and files are 4 MB and entries 128 B, as in the paper. With an SLO, <span data-name>RangeReduce</span> skips any merge it estimates would push a query past the limit.</p>
+      <p class="help real-only" hidden>Buffer and files are 4 MB and entries 128 B, as in the paper. <span data-name>RangeReduce</span> merges on a range query when every pair of levels it would merge holds at least &rho; as much of the range as the level below, and each holds at least half a file of it.</p>
     </div>
 
     <div class="pane" id="pane-res" hidden>
@@ -163,14 +172,27 @@
         <button type="button" class="btn" id="w-reset">Reset</button>
         <div class="wprog"><span>Progress</span><div class="bar"><i id="w-bar"></i></div><span id="w-pct">0%</span></div>
       </div>
+      <p class="real-note real-only" id="real-note" hidden></p>
       <div class="twins" id="twins"></div>
-      <p class="treekey"><span><i id="key-live"></i>Live data</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Stale versions and tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>Bars on the right: how full each level is</span></p>
+      <p class="treekey real-only" hidden><span><i id="key-live-real"></i>Entries</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>File height: entries in the file. Bars on the right: level size over its target</span></p>
+      <p class="treekey sim-only"><span><i id="key-live"></i>Live data</span><span><i style="background:repeating-linear-gradient(135deg,#9a9a9a 0 2px,#fff 2px 4px);border:1px solid #9a9a9a"></i>Stale versions and tombstones</span><span><i style="border:1.5px solid #1a1a1a"></i>Written by a range query</span><span>Bars on the right: how full each level is</span></p>
       <div class="res-stats scrollx"><table class="booktabs" id="w-stats"></table></div>
       <div class="chart-legend" id="w-legend"></div>
-      <div class="cards">
+      <div class="cards sim-only">
         <div class="card"><h4>Stale data read by range queries</h4><div class="chart" id="p-waste"></div></div>
         <div class="card"><h4>Compaction debt</h4><div class="chart" id="p-debt"></div></div>
         <div class="card"><h4>Space amplification</h4><div class="chart" id="p-sa"></div></div>
+      </div>
+      <div class="cards real-only" hidden>
+        <div class="card"><h4>Range query latency</h4><div class="chart" id="r-lat"></div></div>
+        <div class="card"><h4>Range query latency, CDF</h4><div class="chart" id="r-cdf"></div></div>
+        <div class="card"><h4>Entries read per range query</h4><div class="chart" id="r-read"></div></div>
+        <div class="card"><h4>Stale data read by range queries</h4><div class="chart" id="r-waste"></div></div>
+        <div class="card"><h4>Compaction debt</h4><div class="chart" id="r-debt"></div></div>
+        <div class="card"><h4>Space amplification</h4><div class="chart" id="r-sa"></div></div>
+        <div class="card"><h4>Data written</h4><div class="chart" id="r-writes"></div></div>
+        <div class="card"><h4>Throughput</h4><div class="chart" id="r-tput"></div></div>
+        <div class="card"><h4>Files on disk</h4><div class="chart" id="r-files"></div></div>
       </div>
     </div>
     </div>
@@ -191,6 +213,7 @@
 <script src="js/engine.js"></script>
 <script src="js/common.js"></script>
 <script src="js/toy.js"></script>
+<script src="js/real.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

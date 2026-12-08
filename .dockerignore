@@ -1,0 +1,6 @@
+.git
+_to_delete
+backend/work
+backend/build/src
+test
+**/.DS_Store

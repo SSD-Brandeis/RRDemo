@@ -362,3 +362,21 @@ input[type=range] { accent-color: var(--dark); width: 100%; }
   .msg.slot:not(.in) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .icon-btn.attn { animation: none; box-shadow: 0 0 0 4px rgba(255, 255, 255, .3); } html { scroll-behavior: auto; } }
+
+/* ---- Real RocksDB runs: "Run on" switch, extra inputs, notes */
+.modebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 18px; font-size: 16px; }
+.mb-l { color: var(--muted); font-style: italic; }
+.mb-status { color: var(--muted); font: italic 15.5px var(--serif); }
+.mb-status a { color: inherit; }
+.ig .pair { display: flex; flex: 1; align-items: stretch; padding: 0; background: #fff; border: 0; }
+.ig .pair select { flex: 1; }
+.ig input[type="number"] { width: 6.5em; border: 0; border-left: 1px solid var(--line); padding: 0 8px; text-align: right; font: 400 16px var(--serif); background: #fff; }
+.ig .unit { display: flex; align-items: center; gap: 4px; padding-right: 8px; background: #fff; border: 0; color: var(--ink); }
+.ig.full { grid-column: 1 / -1; flex-direction: column; }
+.ig.full > span { border-right: 0; border-bottom: 1px solid var(--line); min-height: 34px; }
+.ig textarea { border: 0; resize: vertical; min-height: 220px; padding: 8px 10px; font: 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); background: #fff; }
+.real-note { font-size: 15.5px; color: var(--muted); margin: 0 0 14px; line-height: 1.45; }
+.real-note b { color: var(--ink); font-weight: 600; }
+.real-note.warn { color: var(--ink); }
+.real-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mb-status code, .real-note code { font-size: .86em; }

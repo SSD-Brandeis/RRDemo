@@ -54,11 +54,11 @@ window.RR = (function () {
     const rows = Math.max(1, o.rows), rowH = (H - 1) / rows;
     const pat = hatch(ctx), fe = o.fileEntries || 64;
     ctx.font = `italic ${o.compact ? 12 : 14}px ${SERIF}`; ctx.textBaseline = 'middle';
-    cv._geo = { gl, w, rowH, rows, K, snap };
+    cv._geo = { gl, w, rowH, rows, K, snap, tipFn: o.tipFn || null };
     for (let i = 0; i < rows; i++) {
       const y = i * rowH, lv = snap.levels[i];
       ctx.fillStyle = '#f4f4f4'; ctx.fillRect(gl, y + 1, w, rowH - 2);
-      ctx.fillStyle = '#666'; ctx.textAlign = 'right'; ctx.fillText('L' + (i + 1), gl - 5, y + rowH / 2);
+      ctx.fillStyle = '#666'; ctx.textAlign = 'right'; ctx.fillText(o.labels ? o.labels[i] : 'L' + (i + 1), gl - 5, y + rowH / 2);
       if (!lv) continue;
       const h = rowH - 4, yb = y + 2;
       for (const f of lv.files) {
@@ -97,6 +97,7 @@ window.RR = (function () {
   function wireTreeTips(cv, label) {
     cv.addEventListener('pointermove', ev => {
       const h = fileAt(cv, ev); if (!h) { hideTip(); return; }
+      if (cv._geo.tipFn) { showTip(cv._geo.tipFn(h), ev.clientX, ev.clientY); return; }
       const f = h.f, st = f.stale + f.tomb + f.ghost; const K = cv._geo.K;
       showTip(`${label ? label + '\n' : ''}Level ${h.level + 1}, keys ${keyPct(f.min, K)} to ${keyPct(f.max + 1, K)}\n${fmtB(f.n * ENTRY)} on disk${st ? `, ${fmtPct(st / f.n)} stale` : ''}${f.tag === 'q' ? '\nWritten by a range query' : ''}`, ev.clientX, ev.clientY);
     });

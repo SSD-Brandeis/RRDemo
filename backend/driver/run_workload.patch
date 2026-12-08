@@ -1,0 +1,72 @@
+diff --git a/src/run_workload.cc b/src/run_workload.cc
+index 497e4aa..cc5e3fc 100644
+--- a/src/run_workload.cc
++++ b/src/run_workload.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "config_options.h"
+ #include "perf_counter.h"
++#include "trace_sampler.h"
+ #include "utils.h"
+ 
+ std::string buffer_file = "workload.log";
+@@ -30,6 +31,10 @@ int runWorkload(std::unique_ptr<DBEnv> &env) {
+       std::make_shared<CompactionsListner>();
+   options.listeners.emplace_back(compaction_listener);
+ 
++  // Demo trace (no-op unless RR_TRACE is set)
++  TraceSampler tracer;
++  tracer.Configure(&options);
++
+   std::unique_ptr<Buffer> buffer = std::make_unique<Buffer>(buffer_file);
+ 
+   if (env->IsDestroyDatabaseEnabled()) {
+@@ -73,7 +78,7 @@ int runWorkload(std::unique_ptr<DBEnv> &env) {
+   assert(workload_file);
+ 
+   size_t total_operations = 0;
+-  if (env->IsShowProgressEnabled()) {
++  if (env->IsShowProgressEnabled() || tracer.enabled()) {
+     std::string line;
+     while (std::getline(workload_file, line)) {
+       ++total_operations;
+@@ -82,6 +87,7 @@ int runWorkload(std::unique_ptr<DBEnv> &env) {
+ 
+   workload_file.clear();
+   workload_file.seekg(0, std::ios::beg);
++  tracer.Start(db, total_operations);
+ 
+ #ifdef PROFILE
+   unsigned long num_epochs = 8;
+@@ -244,6 +250,7 @@ int runWorkload(std::unique_ptr<DBEnv> &env) {
+       auto start = std::chrono::high_resolution_clock::now();
+ #endif // TIMER
+ 
++      tracer.BeginRangeQuery();
+       it->Refresh(start_key, end_key, keys_read,
+                   env->enable_range_query_compaction,
+                   env->min_entries_shld_be_read_per_lvl);
+@@ -268,6 +275,7 @@ int runWorkload(std::unique_ptr<DBEnv> &env) {
+       auto reset_start = std::chrono::high_resolution_clock::now();
+ #endif // TIMER
+       it->Reset(keys_read, did_run_RR);
++      tracer.EndRangeQuery(ith_op + 1, keys_read, keys_returned, did_run_RR);
+ #ifdef TIMER
+       auto reset_end = std::chrono::high_resolution_clock::now();
+       auto actual_range_time =
+@@ -328,6 +336,7 @@ int runWorkload(std::unique_ptr<DBEnv> &env) {
+     }
+ 
+     ith_op += 1;
++    tracer.Tick(ith_op, operation);
+     UpdateProgressBar(env, ith_op, total_operations,
+                       (int)total_operations * 0.02);
+ #ifdef PROFILE
+@@ -392,6 +401,7 @@ int runWorkload(std::unique_ptr<DBEnv> &env) {
+ #endif // TIMER
+ 
+   // delete iterator and close db
++  tracer.Finish(ith_op);
+   delete it;
+   if (!s.ok())
+     std::cerr << s.ToString() << std::endl;

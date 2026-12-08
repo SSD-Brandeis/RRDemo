@@ -2,3 +2,6 @@
 _to_delete/
 node_modules/
 *.log
+backend/work/
+backend/build/src/
+__pycache__/

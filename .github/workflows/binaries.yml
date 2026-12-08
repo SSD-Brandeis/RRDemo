@@ -1,0 +1,59 @@
+# Builds working_version and tectonic-cli for each platform and commits them to
+# backend/bin/<platform>/, so the demo ships ready to run. Run it from the Actions
+# tab ("Run workflow"), or push a change to the driver patch or build script.
+name: Build binaries
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['backend/driver/**', 'backend/build/build.sh', '.github/workflows/binaries.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, platform: linux-x86_64 }
+          - { runner: ubuntu-22.04-arm, platform: linux-arm64 }
+          - { runner: macos-14, platform: darwin-arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ file
+      - name: Tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew list cmake >/dev/null 2>&1 || brew install cmake
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: backend/build/build.sh
+      - name: Smoke test
+        run: |
+          b=backend/bin/${{ matrix.platform }}
+          file $b/working_version $b/tectonic-cli
+          RRDEMO_WORK=$RUNNER_TEMP/smoke python3 backend/rrdemo.py record --no-save \
+            --binary $b/working_version --tectonic $b/tectonic-cli \
+            --entries 40000 --rq 30 --sel 0.1 -T 4 --pages-per-file 64 --samples 20 --label smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: backend/bin/${{ matrix.platform }}
+  commit:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: backend/bin
+      - name: Commit the binaries
+        run: |
+          chmod +x backend/bin/*/working_version backend/bin/*/tectonic-cli
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/bin
+          git diff --cached --quiet || git commit -m "Update prebuilt binaries [skip ci]"
+          git push
