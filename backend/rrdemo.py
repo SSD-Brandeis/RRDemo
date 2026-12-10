@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run a workload on real RocksDB and on RangeReduce, the way the demo's live runs do,
-and print a short summary. `server.py` uses the same functions for live runs.
+"""Run a workload on real RocksDB and on RangeReduce (or another design from the paper), the way the
+demo's live runs do, and print a short summary. `server.py` uses the same functions for live runs.
 
   python3 backend/rrdemo.py run --preset paper
   python3 backend/rrdemo.py run --size-mb 64 --rq 300 --sel 0.1 -T 4
+  python3 backend/rrdemo.py run --size-mb 64 --rq 300 --compare fsmos
   python3 backend/rrdemo.py run --spec my.spec.json
 
 Nothing is kept: the workload, both databases and the traces live in a temporary folder
@@ -21,7 +22,6 @@ import os
 import platform
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -30,8 +30,32 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 WORK = Path(os.environ.get("RRDEMO_WORK", HERE / "work"))   # temporary run folders go here
-ENGINES = ("rocksdb", "rangereduce")
 MB = 1 << 20
+
+# RocksDB and the designs it can be compared with, all on the same binary (the RangeReduce fork of
+# RocksDB 8.5), with the flags the paper's experiment scripts use (RangeReduce scripts/run/*.sh).
+# --lb is the lower bound on the ratio between adjacent levels, the RangeReduceRatio ρ: 1/T by default.
+# Settings keep ρ as a multiple of 1/T (lsm["rho"] = 1 means 1/T), so --lb = rho / T. --epl is the
+# entries a level must hold of a range (default B*P/2, half a file; 0 = any).
+NAMES = {"rocksdb": "RocksDB", "blind": "Merge-on-Scan", "fsmos": "File-Size-Aware MoS",
+         "bounded": "Bounded-Merge", "rangereduce": "RangeReduce"}
+COMPARE = tuple(k for k in NAMES if k != "rocksdb")
+
+
+def design_flags(engine, lsm):
+    lb = f"{lsm['rho'] / lsm['T']:.6f}"
+    return {
+        "rocksdb":     [],
+        "blind":       ["--rq", "1", "--lb", "0", "--re", "0", "--epl", "0"],
+        "fsmos":       ["--rq", "1", "--lb", "0", "--re", "0"],
+        "bounded":     ["--rq", "1", "--lb", lb, "--re", "0"],
+        "rangereduce": ["--rq", "1", "--lb", lb, "--re", "1" if lsm["renaming"] else "0"],
+    }[engine]
+
+
+def engines_of(settings):
+    """RocksDB, then the design it is compared with."""
+    return ("rocksdb", normalize(settings)["compare"])
 
 # Workload settings the page offers. `size_mb` is unique data; entries =
 # size_mb * MB / entry_size. `upd` is updates per key, `dele` the share of those
@@ -51,7 +75,7 @@ DEFAULT_LSM = dict(T=6, rho=1.0, renaming=True, entry_size=128, key_frac=0.125,
 # ----------------------------------------------------------------- settings
 
 def normalize(settings):
-    """Fill defaults. settings = {"workload": {...} or {"spec": {...}}, "lsm": {...}}."""
+    """Fill defaults. settings = {"workload": {...} or {"spec": {...}}, "lsm": {...}, "compare": design}."""
     s = json.loads(json.dumps(settings))
     s.setdefault("workload", {})
     lsm = dict(DEFAULT_LSM)
@@ -63,6 +87,9 @@ def normalize(settings):
         base.update(w)
         s["workload"] = base
     s.setdefault("samples", 150)
+    s.setdefault("compare", "rangereduce")
+    if s["compare"] not in COMPARE:
+        raise ValueError(f"compare must be one of {', '.join(COMPARE)}")
     return s
 
 
@@ -73,9 +100,9 @@ def run_key(settings):
     lsm = {k: s["lsm"][k] for k in ("T", "rho", "renaming", "entry_size", "key_frac",
                                      "entries_per_page", "pages_per_file")}
     if "spec" in w:
-        return {"spec_sha": hashlib.sha1(json.dumps(w["spec"], sort_keys=True).encode()).hexdigest()[:12], "lsm": lsm}
+        return {"spec_sha": hashlib.sha1(json.dumps(w["spec"], sort_keys=True).encode()).hexdigest()[:12], "lsm": lsm, "compare": s["compare"]}
     keys = ("size_mb", "entries", "skew", "upd", "dele", "rq", "sel")
-    return {"workload": {k: w[k] for k in keys if k in w}, "lsm": lsm}
+    return {"workload": {k: w[k] for k in keys if k in w}, "lsm": lsm, "compare": s["compare"]}
 
 
 def run_id(settings):
@@ -214,9 +241,7 @@ def engine_args(engine, settings, counts):
     w = s["workload"]
     if "sel" in w:
         args += ["-Y", str(w["sel"])]
-    if engine == "rangereduce":
-        args += ["--rq", "1", "--lb", f"{lsm['rho'] / lsm['T']:.6f}", "--re", "1" if lsm["renaming"] else "0"]
-    return args
+    return args + design_flags(engine, lsm)
 
 
 def run_engine(engine, binary, workdir, settings, counts, on_line=None, stop=None):
@@ -364,7 +389,7 @@ def assemble(settings, scan, summaries, label=None, extra=None):
                     "python": platform.python_version()},
         "entry_bytes": round(scan["entry_bytes"], 1), "total_ops": scan["total"],
         "load_ops": scan["load_ops"], "counts": scan["counts"], "rqs": rq_x,
-        "engines": {e: summaries[e].result() for e in summaries},
+        "kinds": list(engines_of(s)), "engines": {e: summaries[e].result() for e in summaries},
     }
     if extra:
         out.update(extra)
@@ -378,8 +403,9 @@ def describe(s):
     n = entries_of(w, lsm)
     mb = n * lsm["entry_size"] / MB
     size = f"{mb / 1024:g} GB" if mb >= 1024 else f"{mb:g} MB"
+    rho = f", ρ={lsm['rho']:g}/T" if s["compare"] in ("bounded", "rangereduce") else ""
     return (f"{size}, {w['upd']:g} update/key{', %d%% deletes' % round(w['dele'] * 100) if w['dele'] else ''}, "
-            f"{w['rq']:,} RQs over {w['sel'] * 100:g}%{' (skewed)' if w['skew'] == 'hot' else ''}, T={lsm['T']}, ρ={lsm['rho']:g}/T")
+            f"{w['rq']:,} RQs over {w['sel'] * 100:g}%{' (skewed)' if w['skew'] == 'hot' else ''}, T={lsm['T']}{rho}")
 
 
 def summary_rows(run):
@@ -401,7 +427,7 @@ def summary_rows(run):
 # ----------------------------------------------------------------- record
 
 def record(settings, binary, tectonic, label=None, on_event=None, stop=None):
-    """Generate the workload, run both engines at the same time, return the page JSON. Everything on disk
+    """Generate the workload, run RocksDB and the compared design at the same time, return the page JSON. Everything on disk
     (workload, databases, traces) is deleted before this returns, whatever happens.
     on_event(kind, payload) gets progress for live runs."""
     WORK.mkdir(parents=True, exist_ok=True)
@@ -422,7 +448,8 @@ def _record(settings, binary, tectonic, label, on_event, stop, workdir):
     emit("workload", {"total": scan["total"], "load": scan["load_ops"], "counts": scan["counts"],
                       "rqs": [[op, scan["keymap"].pos(a), scan["keymap"].pos(b)] for op, a, b in scan["rqs"]],
                       "entry_bytes": scan["entry_bytes"]})
-    summaries = {e: Summary(scan, scan["entry_bytes"]) for e in ENGINES}
+    engines = engines_of(s)
+    summaries = {e: Summary(scan, scan["entry_bytes"]) for e in engines}
 
     def on_line(engine, d):
         r = summaries[engine].add(d)
@@ -435,22 +462,21 @@ def _record(settings, binary, tectonic, label, on_event, stop, workdir):
 
     errors = []
 
-    names = {"rocksdb": "RocksDB", "rangereduce": "RangeReduce"}
     finished = []
 
     def go(engine):
         try:
             run_engine(engine, binary, workdir, s, scan["counts"], on_line=on_line, stop=stop)
             finished.append(engine)
-            others = [names[e] for e in ENGINES if e not in finished]
+            others = [NAMES[e] for e in engines if e not in finished]
             emit("status", {"phase": "finished", "engine": engine,
-                            "text": f"{names[engine]} finished" + (f"; {others[0]} still running" if others else "")})
+                            "text": f"{NAMES[engine]} finished" + (f"; {others[0]} still running" if others else "")})
         except Exception as ex:  # reported to the caller
             errors.append(f"{engine}: {ex}")
 
     # Both engines run at the same time, on the same workload.
-    emit("status", {"phase": "running", "text": "Running RocksDB and RangeReduce"})
-    threads = [threading.Thread(target=go, args=(e,)) for e in ENGINES]
+    emit("status", {"phase": "running", "text": f"Running RocksDB and {NAMES[engines[1]]}"})
+    threads = [threading.Thread(target=go, args=(e,)) for e in engines]
     for t in threads:
         t.start()
     for t in threads:
@@ -472,7 +498,7 @@ def settings_from_args(a):
     lsm = {k: getattr(a, k) for k in ("T", "rho", "entry_size", "entries_per_page", "pages_per_file") if getattr(a, k) is not None}
     if a.no_renaming:
         lsm["renaming"] = False
-    return {"workload": w, "lsm": lsm, "samples": a.samples}
+    return {"workload": w, "lsm": lsm, "compare": a.compare, "samples": a.samples}
 
 
 def main():
@@ -484,7 +510,7 @@ def main():
         p.add_argument("--binary", help="path to the patched working_version")
         p.add_argument("--tectonic", help="path to tectonic-cli")
 
-    r = sub.add_parser("run", aliases=["record"], help="run one workload on both engines")
+    r = sub.add_parser("run", aliases=["record"], help="run one workload on RocksDB and a design it is compared with")
     common(r)
     r.add_argument("--preset", default="paper", choices=sorted(PRESETS))
     r.add_argument("--spec", help="tectonic spec file to use instead of a preset")
@@ -501,6 +527,8 @@ def main():
     r.add_argument("--entry-size", dest="entry_size", type=int)
     r.add_argument("--entries-per-page", dest="entries_per_page", type=int)
     r.add_argument("--pages-per-file", dest="pages_per_file", type=int)
+    r.add_argument("--compare", default="rangereduce", choices=COMPARE,
+                   help="the design to run next to RocksDB (default rangereduce)")
     r.add_argument("--no-renaming", action="store_true")
     r.add_argument("--samples", type=int, default=150)
     r.add_argument("--out", help="also write the run's JSON to this file")
@@ -512,9 +540,10 @@ def main():
     run = record(settings_from_args(a), binary, tectonic, label=a.label, on_event=log)
     if a.out:
         Path(a.out).write_text(json.dumps(run, separators=(",", ":")))
-    print(f"{'':34}{'RocksDB':>14}{'RangeReduce':>14}")
+    engines = run["kinds"]
+    print(f"{'':34}" + "".join(f"{NAMES[e]:>22}" for e in engines))
     for name, fn in summary_rows(run):
-        print(f"{name:34}" + "".join(f"{fn(run['engines'][e]):>14}" for e in ENGINES))
+        print(f"{name:34}" + "".join(f"{fn(run['engines'][e]):>22}" for e in engines))
 
 
 if __name__ == "__main__":

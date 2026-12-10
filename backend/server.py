@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local server for the demo: serves the page and runs workloads live on real
-RocksDB and RangeReduce, using the binaries shipped in backend/bin/.
+RocksDB and RangeReduce (or another design from the paper), using the binaries shipped in backend/bin/.
 
   python3 backend/server.py                 # then open http://localhost:8765
 

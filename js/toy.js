@@ -1,12 +1,12 @@
 /* Overview figure: the same hand-made 20-key LSM-tree in RocksDB and in RangeReduce, answering the
    same four range queries side by side, on a loop:
      RQ1 keys 6–15 (new), RQ2 keys 6–15 (identical), RQ3 keys 9–18 (overlapping), RQ4 keys 1–5 (different).
-   Illustration only; the table under the text and the demo below come from the simulator.
+   Illustration only; the numbers in the demo below come from the simulator.
    Toy merge rule, mirroring the real one: a level qualifies if it holds at least MIN keys of the range
    (stand-in for "half a file"), and RangeReduce merges when two or more adjacent levels qualify. */
 (function () {
   'use strict';
-  const { $, $$, esc, DEMO, reduceMotion } = window.RR;
+  const { $, esc, DEMO, reduceMotion } = window.RR;
   const NK = 20, MIN = 2;
   // memory (merge area) on top, the levels on disk underneath
   const MERGE_TOP = 10, GAP = 32, SEP = 116, LANE = { 1: 128, 2: 172, 3: 216 }, LANE_H = 34, CELL_H = 28, LEFT = 52, RIGHT = 6, LBL = 6;
@@ -55,12 +55,6 @@
     const src = entries.filter(e => inR(e, q) && d.levels.includes(e.lv)); const best = {};
     for (const e of src) if (!best[e.k] || e.v > best[e.k].v) best[e.k] = e;
     return Object.values(best).filter(e => !(e.tomb && d.target === 3)).sort((a, b) => a.k - b.k);
-  }
-  function applyModel(entries, q, d) {
-    if (!d.keep) return entries;
-    const surv = survivors(entries, q, d);
-    const rest = entries.filter(e => !(inR(e, q) && d.levels.includes(e.lv)));
-    return rest.concat(surv.map(s => ({ id: s.id + 'r', lv: d.target, k: s.k, v: s.v, tomb: s.tomb, rr: true })));
   }
 
   // ------------------------------------------------------------ one board (DOM)
@@ -136,7 +130,7 @@
   // ------------------------------------------------------------ director
   const boards = { rocks: new Board($('#board-rocks'), 'rocks'), rr: new Board($('#board-rr'), 'rr') };
   const playBtn = $('#duo-play');
-  let gen = 0, paused = true, started = false, visible = true, cur = 0, results = [];
+  let gen = 0, paused = true, visible = true;
   const N = DEMO.name;
 
   function wait(ms, my) {
@@ -151,35 +145,6 @@
     });
   }
   const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-
-  // ---- the table under both boards
-  const ROWS = [['Entries read', 'read', true], ['Stale reads', 'stale', true], ['Written back', 'kept', false]];
-  function table() {
-    if (!$('#duo-table')) return;  // the per-query table was removed; the message boxes carry the numbers
-    const engName = eng => eng === 'rr' ? esc(N) : 'RocksDB';
-    const cols = SCRIPT.map((s, i) => ({ i, cur: i === cur })).concat([{ i: -1, cur: false }]);
-    let h = '<thead><tr><th rowspan="2"></th>' + SCRIPT.map((s, i) => `<th colspan="2" class="q g${i === cur ? ' q-cur' : ''}"><button type="button" data-q="${i}" title="Jump to RQ${i + 1}">RQ${i + 1} (keys ${s.q[0]} to ${s.q[1]})</button></th>`).join('') + '<th colspan="2" class="q g">Total</th></tr><tr class="sub">';
-    for (const c of cols) ENG.forEach((eng, j) => { h += `<th class="${j === 0 ? 'g' : ''}${c.cur ? ' q-cur' : ''}">${engName(eng)}</th>`; });
-    h += '</tr></thead><tbody>';
-    for (const [label, key, low] of ROWS) {
-      h += `<tr><td>${label}</td>`;
-      for (const c of cols) {
-        const val = eng => {
-          if (c.i >= 0) { const r = results[c.i]; return r && r[eng][key] != null ? r[eng][key] : null; }
-          let t = 0, any = false; SCRIPT.forEach((_, i) => { const r = results[i]; if (r && r[eng][key] != null) { t += r[eng][key]; any = true; } }); return any ? t : null;
-        };
-        const v = { rocks: val('rocks'), rr: val('rr') };
-        ENG.forEach((eng, j) => {
-          const x = v[eng], o = v[eng === 'rr' ? 'rocks' : 'rr'];
-          const cls = [j === 0 ? 'g' : '', c.cur ? 'q-cur' : '', x == null ? 'blank' : '', low && x != null && o != null && x < o ? 'win' : ''].filter(Boolean).join(' ');
-          h += `<td class="${cls}">${x == null ? '–' : x}</td>`;
-        });
-      }
-      h += '</tr>';
-    }
-    $('#duo-table').innerHTML = h + '</tbody>';
-  }
-  const setRes = (i, eng, key, v) => { results[i] = results[i] || { rocks: {}, rr: {} }; results[i][eng][key] = v; };
 
   // ---- the message boxes under the boards: one per query, added as each query finishes, kept until restart
   const msgs = $('#duo-msgs');
@@ -200,55 +165,43 @@
   const queryMsg = (i, P, D) => addMsg(i, msgText(i, P, D));
 
   async function playQuery(i, my) {
-    const s = SCRIPT[i]; cur = i; table();
+    const s = SCRIPT[i];
     const P = {}, D = {}; for (const eng of ENG) { P[eng] = probe(boards[eng].entries, s.q); D[eng] = decide(eng, P[eng]); }
-    for (const eng of ENG) { boards[eng].read(s.q); setRes(i, eng, 'read', P[eng].read); }
-    table(); await wait(2400, my);
+    for (const eng of ENG) boards[eng].read(s.q);
+    await wait(2400, my);
     for (const eng of ENG) boards[eng].mergeStart(); await frame();
     for (const eng of ENG) boards[eng].mergeMove();
     await wait(900, my);
-    for (const eng of ENG) { boards[eng].mergeCross(); setRes(i, eng, 'stale', P[eng].stale); }
-    table(); await wait(2400, my);
+    for (const eng of ENG) boards[eng].mergeCross();
+    await wait(2400, my);
     for (const eng of ENG) boards[eng].answer();
     await wait(1400, my);
-    for (const eng of ENG) { boards[eng].finish(D[eng]); setRes(i, eng, 'kept', D[eng].keep ? P[eng].live : 0); }
-    table(); await wait(900, my);
+    for (const eng of ENG) boards[eng].finish(D[eng]);
+    await wait(900, my);
     for (const eng of ENG) boards[eng].settle(D[eng]);
     queryMsg(i, P, D);
     await wait(2200, my);
   }
-  function fastForward(n) {
-    // replay queries 0..n-1 without animation (for jumping to a query); their messages appear at once
-    let E = { rocks: seed(), rr: seed() };
-    for (let i = 0; i < n; i++) {
-      const s = SCRIPT[i], P = {}, D = {};
-      for (const eng of ENG) { P[eng] = probe(E[eng], s.q); D[eng] = decide(eng, P[eng]); setRes(i, eng, 'read', P[eng].read); setRes(i, eng, 'stale', P[eng].stale); setRes(i, eng, 'kept', D[eng].keep ? P[eng].live : 0); E[eng] = applyModel(E[eng], s.q, D[eng]); }
-      queryMsg(i, P, D);
-    }
-    for (const eng of ENG) { boards[eng].q = null; boards[eng].reset(E[eng]); }
-  }
   let finished = false;
-  async function run(from) {
-    const my = ++gen; results = []; resetMsgs(); finished = false; fastForward(from); cur = from; table();
+  async function run() {
+    const my = ++gen; resetMsgs(); finished = false;
+    for (const eng of ENG) { boards[eng].q = null; boards[eng].reset(seed()); }
     try {
-      await wait(from === 0 ? 600 : 300, my);
-      for (let i = from; i < SCRIPT.length; i++) await playQuery(i, my);
+      await wait(600, my);
+      for (let i = 0; i < SCRIPT.length; i++) await playQuery(i, my);
       // one pass only: stop on the final state, with every message still showing
-      cur = -1; table(); finished = true; setPaused(true);
+      finished = true; setPaused(true);
     } catch (e) { if (e !== CANCEL) throw e; }
   }
-  const hint = $('#play-hint');
   function setPaused(p) {
     paused = p; playBtn.innerHTML = `<svg class="ico fill" aria-hidden="true"><use href="#${p ? 'i-play' : 'i-pause'}"/></svg>`;
     const label = p ? (finished ? 'Play again from the start' : 'Play the animation') : 'Pause the animation';
     playBtn.setAttribute('aria-label', label); playBtn.title = p ? (finished ? 'Play again' : 'Play') : 'Pause';
-    if (!p && !started) { started = true; if (hint) hint.hidden = true; playBtn.classList.remove('attn'); }
   }
-  playBtn.addEventListener('click', () => { if (paused && finished) { setPaused(false); run(0); } else setPaused(!paused); });
-  $('#duo-restart').addEventListener('click', () => { setPaused(false); run(0); });
+  playBtn.addEventListener('click', () => { if (paused && finished) { setPaused(false); run(); } else setPaused(!paused); });
+  $('#duo-restart').addEventListener('click', () => { setPaused(false); run(); });
   new IntersectionObserver(es => { for (const e of es) visible = e.isIntersecting; }, { threshold: 0.2 }).observe($('#duo'));
   // plays on its own once the figure is on screen (time only advances while it is visible); one pass, then it stops
   setPaused(reduceMotion);
-  for (const eng of ENG) { boards[eng].q = null; boards[eng].reset(seed()); }
-  run(0);
+  run();
 })();

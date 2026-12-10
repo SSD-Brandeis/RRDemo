@@ -1,15 +1,25 @@
 # Real runs
 
-**Run on → Real RocksDB** runs a workload on the real RocksDB and RangeReduce engines instead of the
-in-browser simulator. This folder holds everything that needs: a local server, the two executables,
-and a command-line runner.
+**Run on → Real RocksDB** runs a workload on real RocksDB and on RangeReduce (or another design from the paper) instead of the in-browser simulator. This folder holds everything that needs: a local server, the two executables, and a command-line runner.
 
 ## How a run works
 
 1. `./start.sh` starts `server.py`, a local server that serves the page and a small API.
 2. The page sends the workload settings. The server turns them into a tectonic spec and generates
    the workload with `tectonic-cli`.
-3. Both engines run the workload at the same time, each writing a trace.
+3. RocksDB and the compared design run the workload at the same time, each writing a trace.
+   Every design is the same `working_version` binary with the flags the paper's experiments used:
+
+   | Design              | Flags                                    |
+   |---------------------|------------------------------------------|
+   | RocksDB             | none (range-query compaction off)        |
+   | Merge-on-Scan       | `--rq 1 --lb 0 --re 0 --epl 0`           |
+   | File-Size-Aware MoS | `--rq 1 --lb 0 --re 0`                   |
+   | Bounded-Merge       | `--rq 1 --lb 1/T --re 0`                 |
+   | RangeReduce         | `--rq 1 --lb 1/T --re 1` (the default)   |
+
+   `--lb` is the RangeReduceRatio ρ: 1/T unless another value is set in **Tuning LSM** (or with `--rho`).
+
 4. The server streams the traces to the page as they grow.
 5. When the run ends, stops or fails, its temporary folder (workload, both databases, traces) is
    deleted. Results live only in the page, until the next run or a reload.
@@ -49,14 +59,15 @@ Platforms: `darwin-arm64`, `linux-x86_64` and `linux-arm64`.
 ```sh
 python3 backend/rrdemo.py run --preset paper                        # 512 MB, the paper's default mix
 python3 backend/rrdemo.py run --size-mb 64 --rq 300 --sel 0.1 -T 4  # any mix and selectivity
+python3 backend/rrdemo.py run --size-mb 64 --rq 300 --compare fsmos # RocksDB vs another design
 python3 backend/rrdemo.py run --spec my.spec.json                   # any tectonic spec
 ```
 
-The runner uses the same binaries and the same steps as the page: it runs both engines at the same
-time, prints a comparison, and deletes everything.
+The runner uses the same binaries and the same steps as the page: it runs RocksDB and the compared design at the same time, prints a comparison, and deletes everything.
 
 | Option                    | Effect                                                     |
 |---------------------------|------------------------------------------------------------|
+| `--compare <design>`      | `rangereduce` (default), `blind` (Merge-on-Scan), `fsmos`, or `bounded`. |
 | `--out run.json`          | Keep the run's data in a file of your choosing.            |
 | `--binary`, `--tectonic`  | Use other executables than the ones in `bin/<platform>/`.  |
 | `--samples N`             | Sample the trees and counters N times (default 150).       |
@@ -67,17 +78,17 @@ time, prints a comparison, and deletes everything.
 ## What a run records
 
 **For every range query:** latency; entries read, stale versions and tombstones included; entries
-returned; whether RangeReduce merged; the bytes it wrote back and the files it wrote.
+returned; whether the design merged on it; the bytes it wrote back and the files it wrote.
 
 **About 150 times over the run:** compaction debt, SST bytes, live data, data written by
-compactions, flushes and RangeReduce, count and time per operation type, and every live SST file
+compactions, flushes and range queries, count and time per operation type, and every live SST file
 (level, key range, size, entries, tombstones).
 
 **Definitions:**
 - *Space amplification:* SST bytes / (live entries × entry size).
 - *Compaction debt:* data in every level above the deepest non-empty one, as in the paper.
 
-**Caveat:** both engines share the machine, so latency and throughput include some contention.
+**Caveat:** the two engines share the machine, so latency and throughput include some contention.
 Counts (entries read, bytes written, debt, space amplification) are not affected.
 
 The trace is raw on purpose, so more of the paper's plots can be added to the page without changing

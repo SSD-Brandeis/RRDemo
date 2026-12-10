@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   const RR = window.RR, S = RR.S;
-  const { $, $$, esc, DEMO, COLORS, ENTRY, fmtB, fmtN, fmtMs, fmtPct, drawTree, wireTreeTips, lineChart, legendHTML } = RR;
-  const LABEL = k => S.KINDS[k].short;
+  const { $, $$, esc, DEMO, COLORS, ENTRY, fmtB, fmtN, fmtMs, drawTree, wireTreeTips, lineChart, legendHTML } = RR;
+  const LABEL = k => S.KINDS[k].name;
   const sw = k => `<span class="swatch" style="color:${COLORS[k]}"></span>`;
 
   // ------------------------------------------------------------ navbar: mark the section in view; hidden until the reader scrolls
@@ -74,7 +74,7 @@
   const rqVal = () => $('#w-rq').value === 'other' ? Math.max(1, Math.round(+$('#w-rq-other').value || 1)) : +$('#w-rq').value;
   const selVal = () => $('#w-sel').value === 'other' ? Math.min(1, Math.max(1e-6, (+$('#w-sel-other').value || 0) / 100)) : +$('#w-sel').value;
   function params() {
-    const p = { K: +$('#w-size').value, dist: W.dist, upd: +$('#w-upd').value, del: +$('#w-del').value, rq: rqVal(), sel: selVal(), T: +$('#t-T').value, rhoF: +$('#t-rho').value, slo: mode === 'real' ? 0 : +$('#t-slo').value };
+    const p = { K: +$('#w-size').value, dist: W.dist, upd: +$('#w-upd').value, del: +$('#w-del').value, rq: rqVal(), sel: selVal(), T: +$('#t-T').value, rhoF: +$('#t-rho').value, cmp: W.cmp, slo: mode === 'real' ? 0 : +$('#t-slo').value };
     if (W.preset === 'phases') {
       const ph = W.phases, q = ph.find(x => x.rq > 0);
       Object.assign(p, { phases: ph.map(x => Object.assign({}, x)), K: Math.max(16, ph.reduce((t, x) => t + x.mb * 16, 0)), sel: q ? q.sel : 0.1, rq: ph.reduce((t, x) => t + x.rq, 0) });
@@ -99,7 +99,7 @@
       { name: 'Workload', n: U + R, mix: { upd: U * (1 - p.del), del: U * p.del, rq: R }, sel: p.sel, dist: p.dist, hotFrac: 0.15, hotProb: 0.8, anyKey: p.dist === 'hot' }] };
   }
   const selText = p => $('#w-sel').value === 'other' ? `${+(p.sel * 100).toPrecision(3)}% of the keys` : optText('w-sel');
-  const tuneSum = p => `T = ${p.T}, ρ = ${optText('t-rho')}${p.slo ? `, ${p.slo} ms SLO` : ''}${mode === 'sim' && W.kinds[0] !== 'rocksdb' ? `, vs ${LABEL(W.kinds[0])}` : ''}`;
+  const tuneSum = p => `${LABEL(W.cmp)}, T = ${p.T}${usesRho(W.cmp) ? `, ρ = ${optText('t-rho')}` : ''}${p.slo && W.cmp === 'rangereduce' ? `, ${p.slo} ms SLO` : ''}`;
   function sums() {
     const p = params();
     if (W.preset === 'phases') {
@@ -189,25 +189,31 @@
   ['t-T', 't-rho', 't-slo'].forEach(id => $('#' + id).addEventListener('change', () => changed(false)));
 
   // ------------------------------------------------------------ 3–5. run it, watch both trees, compare
-  // The simulator compares RangeReduce with any engine from the paper; real runs are RocksDB only.
-  const REAL_KINDS = ['rocksdb', 'rangereduce'];
+  // RocksDB is the baseline on the left; the right is the design it is compared with, RangeReduce by default or one
+  // of the designs RangeReduce is built from. Both modes, the same choice.
   const CMP_NOTE = {
-    rocksdb: 'RocksDB compacts only when a level is full. Range queries never write.',
-    succinct: 'SuccinctKV compacts on a range query only in levels at least 80% full: it moves the queried range down one level and keeps the rest of each file.',
-    blind: 'Merge-on-Scan writes everything a range query reads into the deepest level it touched, however little of the range each level holds.',
-    fsmos: 'File-Size-Aware MoS merges only adjacent levels that each hold at least half a file of the range.',
-    bounded: 'Bounded-Merge adds the ρ rule to File-Size-Aware MoS. It is ' + DEMO.name + ' without Level-Renaming and the SLO.',
+    blind: 'Merge-on-Scan writes everything a range query reads into the deepest level it touched.',
+    fsmos: 'File-Size-Aware MoS merges on a range query only levels that each hold at least half a file of the range.',
+    bounded: 'Bounded-Merge also needs each level to hold at least ρ as much of the range as the level below.',
+    rangereduce: `${DEMO.name} is Bounded-Merge plus Level-Renaming: when the tree grows, it adds the new level on top.`,
   };
+  const usesRho = k => S.KINDS[k].rq === 'bounded';
+  W.cmp = 'rangereduce'; W.kinds = ['rocksdb', W.cmp];
+  $('#t-cmp option[value="rangereduce"]').textContent = DEMO.name;
   $('#twins').innerHTML = W.kinds.map(() => `<div class="twin"><h3><span></span><em>levels renamed</em></h3><div class="treebox"><canvas></canvas></div></div>`).join('');
-  $$('#twins canvas').forEach((cv, i) => wireTreeTips(cv, () => LABEL(mode === 'real' ? REAL_KINDS[i] : W.kinds[i])));
-  function labelKinds(kinds) {
+  $$('#twins canvas').forEach((cv, i) => wireTreeTips(cv, () => LABEL(W.kinds[i])));
+  function labelKinds() {
+    const kinds = W.kinds;
     $$('#twins .twin').forEach((el, i) => { const k = kinds[i]; el.querySelector('h3 span').innerHTML = sw(k) + esc(LABEL(k)); el.querySelector('canvas').setAttribute('aria-label', LABEL(k) + ' LSM-tree'); });
-    $('#key-live').style.background = `linear-gradient(90deg, ${COLORS[kinds[0]]} 50%, ${COLORS[kinds[1]]} 50%)`;
+    const both = `linear-gradient(90deg, ${COLORS[kinds[0]]} 50%, ${COLORS[kinds[1]]} 50%)`;
+    $('#key-live').style.background = both; $('#key-live-real').style.background = both;
     $('#w-legend').innerHTML = legendHTML(kinds, kinds.map(LABEL));
-    $('#t-cmp-note').textContent = CMP_NOTE[W.kinds[0]];
+    $('#t-cmp-note').textContent = CMP_NOTE[W.cmp];
+    $('#t-rho').disabled = !usesRho(W.cmp);              // only Bounded-Merge and RangeReduce have a ρ
+    $('#t-slo').disabled = W.cmp !== 'rangereduce';
   }
-  labelKinds(W.kinds);
-  $('#t-cmp').addEventListener('change', e => { W.kinds = [e.target.value, 'rangereduce']; labelKinds(W.kinds); changed(false); });
+  labelKinds();
+  $('#t-cmp').addEventListener('change', e => { W.cmp = e.target.value; W.kinds = ['rocksdb', W.cmp]; labelKinds(); changed(false); });
 
   function wReset() {
     const p = params(), spec = specFor(p);
@@ -222,7 +228,7 @@
   }
   function sample() { const s = { op: W.done }; W.engines.forEach((e, i) => { const m = e.metrics(); s[W.kinds[i]] = { waste: m.rqWasteBytes, debt: m.debtBytes, sa: m.sa, disk: staleOnDisk(e), writes: m.writesBytes }; }); W.samples.push(s); if (W.samples.length > 500) W.samples = W.samples.filter((_, i) => i % 2 === 0 || i === W.samples.length - 1); }
   function wOp() { const n = W.gen.next(); if (n.done) { wFinished(); return false; } const res = RR.applyOp(W.engines, n.value); W.done++; if (res) W.band = { a: n.value.a, b: n.value.b, t: performance.now() }; if (W.done % W.every === 0) sample(); return n.value.op === 'rq'; }
-  function drain() { const now = performance.now(); W.engines.forEach((e, i) => { const k = W.kinds[i], hl = W.hl[k]; for (const ev of e.events) { if (ev.t === 'rq') for (const m of ev.merges) for (const id of m.add) hl.set(id, { t: now }); else if (ev.t === 'rename') W.rename[k] = now; } e.events.length = 0; if (hl.size > 400) for (const [id, v] of hl) if (now - v.t > 2400) hl.delete(id); }); }
+  function drain() { const now = performance.now(); W.engines.forEach((e, i) => { const k = W.kinds[i], hl = W.hl[k]; for (const ev of e.events) { if (ev.t === 'rq') for (const id of ev.add) hl.set(id, { t: now }); else if (ev.t === 'rename') W.rename[k] = now; } e.events.length = 0; if (hl.size > 400) for (const [id, v] of hl) if (now - v.t > 2400) hl.delete(id); }); }
   function wDraw(now) {
     const rows = Math.max(3, ...W.engines.map(e => e.levels.length));
     $$('#twins .twin').forEach((el, i) => {
@@ -240,7 +246,9 @@
   function setTab(t) {
     if (mode !== 'sim') t = 'wl';
     W.tab = t; $('#pane-res').dataset.tab = t;
-    $('#xq-toggle').setAttribute('aria-pressed', t === 'xq');
+    const btn = $('#xq-toggle'); btn.setAttribute('aria-pressed', t === 'xq');
+    tool(btn, t === 'xq' ? 'i-chart' : 'i-range', t === 'xq' ? 'Back to results' : 'Try a range query');
+    if (t === 'xq') btn.classList.remove('attn');      // it pulses until it is first used
     if (!W.engines) return;
     if (t === 'xq') {
       if (W.playing) wPause();
@@ -293,12 +301,8 @@
   /** One engine's levels for the range, with the columns its merge rule looks at. */
   function levelTable(k, p, E) {
     const inf = p.info, rule = S.KINDS[k].rq, tick = ok => ok ? '<span class="ok">yes</span>' : '<span class="no">no</span>';
-    const inMerge = i => rule === 'succinct' ? p.scan.some(x => x.i === i) : p.merges.some(m => i >= m.i && i <= m.j);
+    const inMerge = i => p.merges.some(m => i >= m.i && i <= m.j);
     const cols = [['Level', i => lv(i)], ['Range in level, from file metadata', i => fmtB(inf.te[i] * E)]];
-    if (rule === 'succinct') {
-      const e = W.engines[W.kinds.indexOf(k)], sat = e.cfg.succinctSaturation;
-      cols.push(['How full the level is', i => i < e.levels.length - 1 ? fmtPct(e.levels[i].size / e.cap(i)) : 'last level'], [`At least ${Math.round(sat * 100)}% full`, i => i < e.levels.length - 1 ? tick(e.levels[i].size >= sat * e.cap(i)) : '–']);
-    }
     if (rule === 'fsmos' || rule === 'bounded') cols.push([`At least half a file (${fmtB(inf.half * E)})`, i => tick(inf.pass[i])]);
     if (rule === 'bounded') cols.push(['Share of next level, at least ρ', i => i < inf.ratio.length ? `${isFinite(inf.ratio[i]) ? inf.ratio[i].toFixed(2) : '∞'} ${inf.ratioOk[i] ? '≥' : '<'} ${inf.rho.toFixed(2)} ${tick(inf.ratioOk[i])}` : '–']);
     return `<table class="xq-table"><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${inf.te.map((_, i) => `<tr class="${inMerge(i) ? 'in' : ''}">${cols.map(c => `<td>${c[1](i)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
@@ -307,7 +311,6 @@
   function verdictFor(k, p) {
     const rule = S.KINDS[k].rq, nz = p.info.te.filter(x => x > 0).length;
     if (rule === 'none') return 'Never merges on a read: the merged result is thrown away, so the next query reads the same stale data.';
-    if (rule === 'succinct') return p.scan.length ? `Will move the range out of ${p.scan.map(x => lv(x.i)).join(' and ')} into the level below, keeping the rest of each file.` : "Won't merge: no level the range touches is at least 80% full.";
     if (rule === 'bounded') return verdict(p);
     if (p.merges.length) {
       const list = p.merges.map(m => `${lv(m.i)}–${lv(m.j)} into ${lv(m.j)}`).join(' and ');
@@ -342,7 +345,7 @@
     drain(); wDraw(performance.now()); wStats(true); xqRender();
   });
 
-  function staleOnDisk(e) { let s = 0; for (const lv of e.snapshot().levels) for (const f of lv.files) s += f.stale + f.tomb + f.ghost; return s * ENTRY; }
+  function staleOnDisk(e) { let s = 0; for (const lv of e.snapshot().levels) for (const f of lv.files) s += f.stale + f.tomb; return s * ENTRY; }
   function wStats(force) {
     const now = performance.now(); if (!force && now - W.lastStats < 400) return; W.lastStats = now;
     const work = W.total - W.loadN, pct = work ? (W.done - W.loadN) / work : 0;
@@ -381,10 +384,7 @@
     if (W.preset === 'phases' && phasesError()) { setPane('work'); return; }
     if (W.done >= W.total) wReset(); setTab('wl'); if (!W.playing) wPlay(); setPane('res');
   });
-  $('#w-pause').addEventListener('click', () => {
-    if (mode === 'real') { const st = Real.status(); if (st.live) return; if (st.playing) Real.pause(); else Real.play(); return; }
-    if (W.playing) wPause(); else { setTab('wl'); wPlay(); }
-  });
+  $('#w-pause').addEventListener('click', () => { if (W.playing) wPause(); else { setTab('wl'); wPlay(); } });
   // simulation speed: one small button that steps through these, from the default 220 operations a second
   const SPEEDS = [0.5, 1, 2, 4, 8], BASE_RATE = W.rate;
   W.speed = 1;
@@ -392,7 +392,7 @@
     W.speed = SPEEDS[(SPEEDS.indexOf(W.speed) + 1) % SPEEDS.length]; W.rate = BASE_RATE * W.speed; W.acc = 0;
     $('#w-speed span').textContent = `Speed ${W.speed}×`;
   });
-  $('#w-finish').addEventListener('click', () => { if (mode === 'real') Real.finish(); else { setTab('wl'); wFinish(); } });
+  $('#w-finish').addEventListener('click', () => { setTab('wl'); wFinish(); });
   $('#w-reset').addEventListener('click', () => { if (mode === 'real') { Real.reset(); setPane(null); } else wReset(); });
   addEventListener('resize', () => wDraw(performance.now()));
 
@@ -408,7 +408,6 @@
     $$('.real-only').forEach(el => { el.hidden = m !== 'real'; });
     $$('#pane-res .twins, #pane-res .res-cards, #pane-res .chart-legend, #pane-res .restool').forEach(x => { x.hidden = false; });
     $$('#twins .twin em').forEach(e => e.classList.remove('on'));
-    labelKinds(m === 'real' ? REAL_KINDS : W.kinds);
     if (openPane === 'res') setPane(null);
     Real.reset(); wReset(); setTab('wl'); sums(); modeStatus(); stepState();
     if (m === 'real') refreshReal();
@@ -425,11 +424,11 @@
     if (W.preset === 'phases') { if (phasesError()) return null; p.spec = Real.tectonicOf(p.phases); }
     return p;
   }
-  /** A quicker version of p that keeps its character (skew, deletes, T, ρ) and still lets RangeReduce merge. */
+  /** A quicker version of p that keeps its character (skew, deletes, T, ρ) and still lets the compared design merge. */
   function quicker(p) {
     const q = Object.assign({}, p, { K: 1024, upd: Math.min(p.upd, 1), rq: Math.min(p.rq, 500) });
-    const n = 64 * 1048576 / 128;
-    if (n * q.sel < 2 * 16384) q.sel = [0.1, 0.3].find(s => n * s >= 2 * 16384);
+    const n = 64 * 1048576 / 128, need = 2 * Real.estimate(Real.settingsOf(p)).need;
+    if (n * q.sel < need) q.sel = [0.1, 0.3, 0.5].find(s => n * s >= need) || 0.5;
     return { q, est: Real.estimate(Real.settingsOf(q)) };
   }
   function describe(p) {
@@ -452,10 +451,10 @@
     if (!long && !noMerge) { box.hidden = true; return; }
     let html = '<svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><div>';
     if (long) html += `<p><b>This live run will take ${fmtDur(est.seconds)}</b> ${where}, and needs about ${fmtGB(est.disk)} of free disk space.</p>`;
-    if (noMerge) html += `<p>${long ? 'Also, each' : 'Each'} range query covers about ${fmtN(Math.round(est.perRq))} entries. ${esc(DEMO.name)} merges only when every level involved holds at least ${fmtN(16384)} entries of the range, so with these settings it will rarely or never merge.</p>`;
+    if (noMerge) html += `<p>${long ? 'Also, each' : 'Each'} range query covers about ${fmtN(Math.round(est.perRq))} entries. ${esc(LABEL(W.cmp))} merges only when the levels involved each hold more than ${fmtN(est.need)} entries of the range, so with these settings it will rarely or never merge.</p>`;
     if (W.preset === 'phases') { html += '<p>To finish sooner, use less new data or fewer operations in the phases.</p></div>'; box.innerHTML = html; box.hidden = false; return; }
     const s = quicker(p);
-    html += long ? `<p>For a live demo, try ${esc(describe(s.q))}: ${fmtDur(s.est.seconds)}, and ${esc(DEMO.name)} still merges.</p>`
+    html += long ? `<p>For a live demo, try ${esc(describe(s.q))}: ${fmtDur(s.est.seconds)}, and ${esc(LABEL(W.cmp))} still merges.</p>`
       : `<p>To see it merge, try ${esc(describe(s.q))} (${fmtDur(s.est.seconds)}).</p>`;
     html += '</div><button type="button" class="btn" id="advice-use">Use these settings</button>';
     box.innerHTML = html; box.hidden = false;
@@ -494,13 +493,11 @@
   function realStepState() {
     const st = Real.status();
     $('#hs-res').disabled = !st.ran && !st.empty && !st.error;
-    $('#hs-res-sum').textContent = st.error ? 'Something went wrong' : st.empty ? 'Needs the local server' : st.live ? 'Updating as it runs' : st.ran ? (st.end ? 'Final numbers' : 'Replaying the run') : 'Run first';
-    $('#hs-run-label').textContent = st.live ? 'Running…' : st.playing ? 'Replaying…' : st.end ? 'Run again' : st.ran ? 'Resume' : 'Run workload';
-    $('#hs-run-sum').textContent = st.live ? `${st.pct}%, ${st.status || 'live'}` : st.playing ? `${st.pct}% done` : st.end ? 'Finished' : st.ran ? `Paused at ${st.pct}%` : (Real.state.api ? (() => { const p = liveSettings(); return p ? `Live, ${fmtDur(Real.estimate(Real.settingsOf(p)).seconds)}` : 'Live, on both engines'; })() : 'Needs the local server');
-    $('#w-run .num use').setAttribute('href', st.end ? '#i-restart' : '#i-play');
+    $('#hs-res-sum').textContent = st.error ? 'Something went wrong' : st.empty ? 'Needs the local server' : st.live ? 'Updating as it runs' : st.ran ? 'Final numbers' : 'Run first';
+    $('#hs-run-label').textContent = st.live ? 'Running…' : st.ran ? 'Run again' : 'Run workload';
+    $('#hs-run-sum').textContent = st.live ? `${st.pct}%, ${st.status || 'live'}` : st.ran ? (st.end ? 'Finished' : 'Stopped') : (Real.state.api ? (() => { const p = liveSettings(); return p ? `Live, ${fmtDur(Real.estimate(Real.settingsOf(p)).seconds)}` : 'Live, on both engines'; })() : 'Needs the local server');
+    $('#w-run .num use').setAttribute('href', st.ran && !st.live ? '#i-restart' : '#i-play');
     $('#w-run').classList.toggle('done', st.end);
-    tool($('#w-pause'), st.playing ? 'i-pause' : 'i-play', st.live ? 'Live' : st.playing ? 'Pause' : st.end ? 'Finished' : 'Replay');
-    $('#w-pause').disabled = st.end || st.live; $('#w-finish').disabled = st.end || st.live || !st.ran;
     tool($('#w-reset'), st.live ? 'i-stop' : 'i-restart', st.live ? 'Stop' : 'Reset');
     const s2 = { work: 'done', tune: 'done', run: st.ran ? 'done' : 'cur', res: st.end ? 'done' : st.ran ? 'cur' : '' };
     $$('#vrail li').forEach(li => { const v = s2[li.dataset.k]; li.classList.toggle('done', v === 'done'); li.classList.toggle('cur', v === 'cur'); });
@@ -508,7 +505,6 @@
     if (openPane === 'res') realEmpty();
   }
   Real.init({ onChange: () => { if (mode === 'real') { stepState(); advise(); if (openPane === 'res') Real.note(); } }, isOpen: () => openPane === 'res', mode: () => mode });
-  $('#key-live-real').style.background = `linear-gradient(90deg, ${COLORS.rocksdb} 50%, ${COLORS.rangereduce} 50%)`;
 
   applyPreset('paper'); sums(); wReset(); requestAnimationFrame(loop);
   if (/[?&#]real\b/.test(location.search + location.hash)) setMode('real');

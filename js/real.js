@@ -1,12 +1,12 @@
-/* Real runs: RocksDB and RangeReduce measured on the real engines, live, through the local
-   server (backend/server.py), which drives the shipped binaries. Nothing is stored: a run's
-   results live in this page until the next run or a reload. */
+/* Real runs: RocksDB and one of the paper's designs (RangeReduce by default), measured on the real
+   engines, live, through the local server (backend/server.py), which drives the shipped binaries.
+   Nothing is stored: a run's results live in this page until the next run or a reload. */
 window.RRReal = (function () {
   'use strict';
   const RR = window.RR;
   const { $, $$, esc, COLORS, fmtB, fmtN, lineChart, chartSkeleton, drawTree } = RR;
-  const KINDS = ['rocksdb', 'rangereduce'];
-  const NAME = { rocksdb: 'RocksDB', rangereduce: RR.DEMO.name };
+  const NAME = k => RR.S.KINDS[k].name;
+  const kindsOf = st => ['rocksdb', st.compare || 'rangereduce'];     // RocksDB, then the design it is compared with
   const K = 10000;                                   // x resolution of the tree drawings
   const sw = k => `<span class="swatch" style="color:${COLORS[k]}"></span>`;
 
@@ -27,7 +27,7 @@ window.RRReal = (function () {
   function settingsOf(p) {
     const lsm = Object.assign({ T: p.T, rho: p.rhoF }, LSM);
     const workload = p.spec ? { spec: p.spec } : { size_mb: p.K / 16, skew: p.dist === 'hot' ? 'hot' : 'uniform', upd: p.upd, dele: p.del, rq: p.rq, sel: p.sel };
-    return { workload, lsm, samples: 150 };
+    return { workload, lsm, compare: p.cmp || 'rangereduce', samples: 150 };
   }
   /** The tectonic spec for the page's custom phases: one group per phase, run in order; tectonic mixes the
       operations inside a group. Updates and deletes are per key inserted so far; skewed phases pick keys from
@@ -55,7 +55,10 @@ window.RRReal = (function () {
   // ~0.4 µs per entry it scans, tectonic ~3 µs per operation. `speed` rescales it to this
   // machine after each finished run (kept in memory only).
   const COST = { write: 130e-6, scan: 0.4e-6, point: 20e-6, gen: 3e-6, start: 3, together: 1.15 };
-  const EPL = 32 * 1024 / 2;              // RangeReduce merges only if each level holds >= half a file (B·P/2 entries) of the range
+  // How much of a range a level must hold for a design to merge it: the fork's --epl gate, B·P/2 entries (half a
+  // file); Merge-on-Scan runs with --epl 0.
+  const EPL = 32 * 1024 / 2;
+  const needOf = c => c === 'blind' ? 0 : EPL;
   let speed = 1;
   function shapeOf(st) {
     const w = st.workload, l = st.lsm;
@@ -73,17 +76,18 @@ window.RRReal = (function () {
     }
     return { n, writes, pq, ops: writes + rq + pq, scan, perRq, entry: st.lsm.entry_size };
   }
-  /** Estimated wall time (s) and disk use (bytes) of a live run, and whether RangeReduce is likely to merge. */
+  /** Estimated wall time (s) and disk use (bytes) of a live run, and whether the compared design is likely to merge
+      (it needs two levels that each hold `need` entries of a range). */
   function estimate(st) {
-    const s = shapeOf(st);
+    const s = shapeOf(st), need = needOf(st.compare);
     const engine = s.writes * COST.write + s.pq * COST.point + s.scan * 1.1 * COST.scan + COST.start;
     const seconds = (s.ops * COST.gen + COST.together * engine) * speed;   // both engines at once
     const disk = s.ops * (s.entry + 6) + 2 * s.n * s.entry * 1.5;
-    return { seconds, disk, perRq: s.perRq, merges: !s.scan || s.perRq >= 2 * EPL };
+    return { seconds, disk, perRq: s.perRq, need, merges: !s.scan || s.perRq >= 2 * need };
   }
   function calibrate(run) {
     if (!run || !run.engines) return;
-    const t = KINDS.map(k => (run.engines[k].end || {}).t || 0); if (!t[0] || !t[1]) return;
+    const t = run.kinds.map(k => (run.engines[k].end || {}).t || 0); if (!t[0] || !t[1]) return;
     const actual = Math.max(t[0], t[1]) / 1000;
     const s = shapeOf(run.settings), engine = s.writes * COST.write + s.scan * 1.1 * COST.scan + COST.start;
     const predicted = COST.together * engine;
@@ -92,31 +96,26 @@ window.RRReal = (function () {
   const calibrated = () => speed !== 1;
 
   // ------------------------------------------------------------ run data
-  const emptyEngine = () => ({ samples: { op: [], t: [], debt: [], pending: [], sst: [], live: [], sa: [], cr: [], cw: [], fw: [], rrw: [], files: [] }, ops: [], rq: { read: [], ret: [], us: [], rr: [], rrw: [] }, trees: [], rrfiles: {}, end: null, settled: null });
+  // the sample fields the page plots; the server sends a few more, which the CLI's JSON keeps
+  const emptyEngine = () => ({ samples: { op: [], t: [], debt: [], sst: [], sa: [], cw: [], fw: [], rrw: [], files: [] }, rq: { read: [], ret: [], us: [], rr: [], rrw: [] }, trees: [], rrfiles: {}, end: null });
   function prepare(run) {
+    run.kinds = run.kinds || kindsOf(run.settings);
     run.rqOps = run.rqs.map(r => r[0]);
-    for (const k of KINDS) {
-      const e = run.engines[k]; e.rqFiles = {};
-      for (const [num, i] of Object.entries(e.rrfiles || {})) (e.rqFiles[i] = e.rqFiles[i] || []).push(+num);
-    }
     const lv = new Set();
-    for (const k of KINDS) { const e = run.engines[k]; for (const t of e.trees.concat(e.end ? [e.end.tree] : [])) for (const [l] of t.levels) lv.add(l); }
+    for (const k of run.kinds) { const e = run.engines[k]; for (const t of e.trees.concat(e.end ? [e.end.tree] : [])) for (const [l] of t.levels) lv.add(l); }
     run.levelList = [...lv].sort((a, b) => a - b);
     return run;
   }
   function upto(arr, c) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] <= c) lo = m + 1; else hi = m; } return lo; }
 
   // ------------------------------------------------------------ view state
-  const V = { run: null, src: null, live: false, es: null, cur: 0, playing: false, last: 0, rate: 1, band: null, status: '', error: null, empty: null, lastStats: 0, dirtyLevels: false };
+  // cur: the operation the view shows once a run has ended (the end, or how far it got before it failed)
+  const V = { run: null, live: false, es: null, cur: 0, band: null, status: '', error: null, empty: null, lastStats: 0 };
   let host = null;                                    // callbacks from app.js: { onChange, isOpen }
   const changed = () => host && host.onChange();
 
-  function cursorOf(k) {
-    const run = V.run, e = run.engines[k];
-    if (!V.live) return V.cur;
-    if (e.end) return run.total_ops;
-    return e.samples.op.length ? e.samples.op[e.samples.op.length - 1] : 0;
-  }
+  function streamed(k) { const e = V.run.engines[k]; return e.end ? V.run.total_ops : e.samples.op.length ? e.samples.op[e.samples.op.length - 1] : 0; }
+  const cursorOf = k => V.live ? streamed(k) : V.cur;
   function viewOf(k) {
     const run = V.run, e = run.engines[k], c = cursorOf(k);
     const fin = !!e.end && c >= run.total_ops;
@@ -129,7 +128,7 @@ window.RRReal = (function () {
   }
   function progress() {
     const run = V.run; if (!run || !run.total_ops) return 0;
-    if (V.live) return Math.min(1, (cursorOf('rocksdb') + cursorOf('rangereduce')) / (2 * run.total_ops));   // load included
+    if (V.live) return Math.min(1, run.kinds.reduce((a, k) => a + cursorOf(k), 0) / (2 * run.total_ops));   // load included
     const work = Math.max(1, run.total_ops - run.load_ops);
     return Math.max(0, Math.min(1, (cursorOf('rocksdb') - run.load_ops) / work));
   }
@@ -150,49 +149,48 @@ window.RRReal = (function () {
     try { r = await fetch(S.api + '/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); j = await r.json(); }
     catch (e) { V.error = 'Lost the local server. Is it still running?'; await probe(); changed(); return false; }
     if (!r.ok) { V.error = j.error || 'The server refused the run.'; changed(); return false; }
-    V.run = { id: j.id, label: label || '', settings: st, total_ops: 0, load_ops: 0, rqs: [], rqOps: [], entry_bytes: st.lsm.entry_size, engines: { rocksdb: emptyEngine(), rangereduce: emptyEngine() }, levelList: [], created: new Date().toISOString(), machine: { os: 'this machine' } };
-    for (const k of KINDS) V.run.engines[k].rqFiles = {};
-    V.src = 'live'; V.live = true; V.playing = true;
+    const kinds = kindsOf(st);
+    V.run = { label: label || '', settings: st, kinds, total_ops: 0, load_ops: 0, rqs: [], rqOps: [], entry_bytes: st.lsm.entry_size, engines: Object.fromEntries(kinds.map(k => [k, emptyEngine()])), levelList: [], machine: { os: 'this machine' } };
+    V.live = true;
     const es = new EventSource(S.api + '/api/events?id=' + encodeURIComponent(j.id)); V.es = es;
     const on = (name, fn) => es.addEventListener(name, ev => { fn(JSON.parse(ev.data)); changed(); });
     on('status', d => { V.status = d.text; });
-    on('workload', d => { Object.assign(V.run, { total_ops: d.total, load_ops: d.load, counts: d.counts, rqs: d.rqs, entry_bytes: d.entry_bytes }); V.run.rqOps = d.rqs.map(x => x[0]); });
+    on('workload', d => { Object.assign(V.run, { total_ops: d.total, load_ops: d.load, rqs: d.rqs, entry_bytes: d.entry_bytes }); V.run.rqOps = d.rqs.map(x => x[0]); });
     on('sample', d => {
       const e = V.run.engines[d.engine];
-      if (d.type === 'sample') { for (const f in e.samples) e.samples[f].push(d.point[f]); e.ops.push(d.ops); e.trees.push(d.tree); if (e.trees.length > 600) e.trees = e.trees.filter((_, i) => i % 2 === 0 || i === e.trees.length - 1); }
-      else e[d.type] = Object.assign({}, d.point, { ops: d.ops, tree: d.tree });
+      if (d.type === 'sample') { for (const f in e.samples) e.samples[f].push(d.point[f]); e.trees.push(d.tree); if (e.trees.length > 600) e.trees = e.trees.filter((_, i) => i % 2 === 0 || i === e.trees.length - 1); }
+      else if (d.type === 'end') e.end = Object.assign({}, d.point, { tree: d.tree });
       for (const [l] of d.tree.levels) if (!V.run.levelList.includes(l)) { V.run.levelList.push(l); V.run.levelList.sort((a, b) => a - b); }
     });
     on('rq', d => {
       const e = V.run.engines[d.engine];
       e.rq.read.push(d.read); e.rq.ret.push(d.ret); e.rq.us.push(d.us); e.rq.rr.push(d.rr); e.rq.rrw.push(d.rrw);
-      if (d.new && d.new.length) { e.rqFiles[d.i] = d.new; for (const n of d.new) e.rrfiles[n] = d.i; }
+      if (d.new) for (const n of d.new) e.rrfiles[n] = d.i;
       const q = V.run.rqs[d.i]; if (q) V.band = { a: q[1] * K, b: q[2] * K, t: performance.now() };
     });
     on('done', async () => {
       es.close(); V.es = null;
       try { const rr = await fetch(S.api + '/api/result?id=' + encodeURIComponent(j.id), { cache: 'no-store' }); if (rr.ok) { V.run = prepare(await rr.json()); } } catch (e) { /* keep the streamed data */ }
-      V.live = false; V.src = 'live-done'; V.cur = V.run.total_ops; V.playing = false; V.status = '';
+      V.live = false; V.cur = V.run.total_ops; V.status = '';
       calibrate(V.run);
       changed();
     });
-    on('failed', d => { es.close(); V.es = null; V.live = false; V.playing = false; V.error = d.text === 'Stopped' ? null : d.text; V.status = d.text === 'Stopped' ? 'Stopped' : ''; });
-    es.onerror = () => { if (es.readyState === 2 && V.live) { V.live = false; V.playing = false; V.error = 'Lost the connection to the local server.'; changed(); } };
+    // a run that ends early keeps what it streamed, shown where it got to
+    const ended = () => { V.cur = Math.min(...V.run.kinds.map(streamed)); V.live = false; };
+    on('failed', d => { es.close(); V.es = null; ended(); V.error = d.text === 'Stopped' ? null : d.text; V.status = d.text === 'Stopped' ? 'Stopped' : ''; });
+    es.onerror = () => { if (es.readyState === 2 && V.live) { ended(); V.error = 'Lost the connection to the local server.'; changed(); } };
     return true;
   }
   function stop(silent) {
     if (V.es) { V.es.close(); V.es = null; if (S.api && V.live) fetch(S.api + '/api/stop', { method: 'POST' }).catch(() => {}); }
-    V.live = false; V.playing = false; if (!silent) changed();
+    V.live = false; if (!silent) changed();
   }
   function reset() { stop(true); V.run = null; V.empty = null; V.error = null; V.status = ''; changed(); }
-  function play() { if (!V.run || V.live) return; if (V.cur >= V.run.total_ops) V.cur = V.run.load_ops; V.playing = true; V.last = 0; changed(); }
-  function pause() { if (V.live) return; V.playing = false; changed(); }
-  function finish() { if (!V.run || V.live) return; V.cur = V.run.total_ops; V.playing = false; changed(); draw(); stats(true); }
 
   function status() {
     const run = V.run, ran = !!run;
-    const end = !!run && !V.live && V.cur >= run.total_ops;
-    return { ran, end, playing: V.live || V.playing, live: V.live, pct: Math.round(progress() * 100), empty: V.empty, error: V.error, status: V.status, src: V.src };
+    const end = !!run && !V.live && !V.error && V.cur >= run.total_ops;
+    return { ran, end, live: V.live, pct: Math.round(progress() * 100), empty: V.empty, error: V.error, status: V.status };
   }
 
   // ------------------------------------------------------------ drawing: the two trees
@@ -203,19 +201,19 @@ window.RRReal = (function () {
       levels: run.levelList.map(lvl => {
         const files = byLevel.get(lvl); if (!files) return null;
         return { lvl, cap: lvl === 0 ? buf : buf * Math.pow(l.T, lvl), size: files.reduce((a, f) => a + f[3], 0),
-          files: files.map(f => ({ id: f[0], min: f[1] * K, max: f[2] * K - 1, n: Math.max(1, f[4]), stale: 0, tomb: Math.min(f[5], f[4]), ghost: 0, size: f[3], tag: e.rrfiles[f[0]] !== undefined ? 'q' : '' })) };
+          files: files.map(f => ({ id: f[0], min: f[1] * K, max: f[2] * K - 1, n: Math.max(1, f[4]), stale: 0, tomb: Math.min(f[5], f[4]), size: f[3], tag: e.rrfiles[f[0]] !== undefined ? 'q' : '' })) };
       }),
     };
   }
   function tipFor(k) {
-    return h => { const f = h.f; return `${NAME[k]}\nLevel ${h.lv.lvl}, file ${f.id}\nKeys ${Math.round(f.min / K * 100)}% to ${Math.round((f.max + 1) / K * 100)}%\n${fmtB(f.size)}, ${fmtN(f.n)} entries${f.tomb ? `, ${fmtN(f.tomb)} tombstones` : ''}${f.tag === 'q' ? '\nWritten by a range query' : ''}`; };
+    return h => { const f = h.f; return `${NAME(k)}\nLevel ${h.lv.lvl}, file ${f.id}\nKeys ${Math.round(f.min / K * 100)}% to ${Math.round((f.max + 1) / K * 100)}%\n${fmtB(f.size)}, ${fmtN(f.n)} entries${f.tomb ? `, ${fmtN(f.tomb)} tombstones` : ''}${f.tag === 'q' ? '\nWritten by a range query' : ''}`; };
   }
   function draw(now) {
     if (!V.run) return; now = now || performance.now();
     const run = V.run, rows = Math.max(3, run.levelList.length), l = run.settings.lsm;
     const labels = run.levelList.map(x => 'L' + x); let nx = run.levelList.length ? run.levelList[run.levelList.length - 1] + 1 : 0; while (labels.length < rows) labels.push('L' + nx++);
     $$('#twins .twin').forEach((el, i) => {
-      const k = KINDS[i], v = viewOf(k), snap = snapOf(k, v.tree);
+      const k = run.kinds[i], v = viewOf(k), snap = snapOf(k, v.tree);
       el.querySelector('.treebox').style.height = (rows * 46 + 12) + 'px';
       el.querySelector('em').classList.remove('on');
       const hl = new Map(); for (const lv of snap.levels) if (lv) for (const f of lv.files) if (f.tag === 'q') hl.set(f.id, { static: true });
@@ -233,12 +231,14 @@ window.RRReal = (function () {
   const secf = ms => ms >= 60000 ? `${Math.floor(ms / 60000)} min ${Math.round(ms % 60000 / 1000)} s` : (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + ' s';
 
   function stats(force) {
-    if (!V.run || !V.run.total_ops) return;
+    if (!V.run) return;
+    // while tectonic is still generating the workload there is nothing to show yet
+    if (!V.run.total_ops) { $('#w-stats').innerHTML = ''; $$('.res-cards .card.real-only .chart').forEach(chartSkeleton); return; }
     const now = performance.now(); if (!force && now - V.lastStats < 400) return; V.lastStats = now;
     const run = V.run, E = run.entry_bytes || 128, L0 = run.load_ops, work = run.total_ops - L0;
     const pct = progress();
     RR.setProgress(pct);
-    const vs = KINDS.map(viewOf);
+    const kinds = run.kinds, vs = kinds.map(viewOf);
     const M = vs.map(v => {
       const q = v.e.rq, n = v.nrq, p = v.pt || {}, rd = sum(q.read, n), rt = sum(q.ret, n);
       return { n, read: rd * E, stale: (rd - rt) * E, lat: n ? sum(q.us, n) / n / 1000 : NaN, p99: pctl(q.us, n, 0.99) / 1000, trig: sum(q.rr, n), rrw: sum(q.rrw, n),
@@ -264,23 +264,23 @@ window.RRReal = (function () {
     ];
     const done = vs.map(v => Math.max(0, v.c - L0));
     const cap = `Total operations: ${fmtN(work)}`;
-    $('#w-stats').innerHTML = `<caption>${esc(cap)}</caption><thead><tr><th></th>${KINDS.map(k => `<th>${sw(k)}${esc(NAME[k])}</th>`).join('')}</tr></thead><tbody>` +
+    $('#w-stats').innerHTML = `<caption>${esc(cap)}</caption><thead><tr><th></th>${kinds.map(k => `<th>${sw(k)}${esc(NAME(k))}</th>`).join('')}</tr></thead><tbody>` +
       rows.map(([label, f, key]) => {
         const vals = key ? M.map(m => m[key]) : null; const best = vals && vals.every(isFinite) ? Math.min(...vals) : null; const tie = vals && vals.every(x => x === vals[0]);
-        return `<tr><td>${esc(label)}</td>${M.map((m, i) => `<td class="${key && !tie && best !== null && vals[i] === best && done[0] > 0 ? 'win' : ''}">${esc(f(m, KINDS[i]))}</td>`).join('')}</tr>`;
+        return `<tr><td>${esc(label)}</td>${M.map((m, i) => `<td class="${key && !tie && best !== null && vals[i] === best && done[0] > 0 ? 'win' : ''}">${esc(f(m, kinds[i]))}</td>`).join('')}</tr>`;
       }).join('') + '</tbody>';
 
     // plots: placeholders while the run is going, the real thing once it's done
     const nb = $('#r-cards-note');
     if (V.live) { $$('.res-cards .card.real-only .chart').forEach(chartSkeleton); if (nb) nb.textContent = 'The plots appear when both engines finish.'; return; }
-    const series = fn => KINDS.map((k, i) => ({ kind: k, name: NAME[k], pts: fn(vs[i], k) }));
+    const series = fn => kinds.map((k, i) => ({ kind: k, name: NAME(k), pts: fn(vs[i], k) }));
     const rqX = (v) => run.rqOps.slice(0, v.nrq).map(o => o - L0);
     const w = Math.max(5, Math.round(nrqAll / 40));
     if (nb) nb.textContent = `Latency and entries read are rolling means over ${w} range queries (RQs). The latency CDF stops at the 99th percentile.`;
-    const common = { xfmt: v => `${fmtN(Math.round(v))} operations`, xlabel: 'Operations', xkind: 'count', legend: false };
+    const common = { xfmt: v => `${fmtN(Math.round(v))} operations`, xlabel: 'Operations', xkind: 'count' };
     lineChart($('#r-lat'), Object.assign({ series: series(v => thin(rolling(rqX(v), v.e.rq.us.map(u => u / 1000), v.nrq, w), 300)), yfmt: x => msf(x), ylabel: 'RQ latency', yunit: 'ms', label: `Range query latency, rolling mean of ${w} queries` }, common));
     lineChart($('#r-cdf'), { series: series(v => { const n = v.nrq; if (!n) return []; const b = v.e.rq.us.slice(0, n).sort((x, y) => x - y), top = Math.floor((n - 1) * 0.99); const pts = []; const step = Math.max(1, Math.floor(top / 200)); for (let i = 0; i <= top; i += step) pts.push([b[i] / 1000, (i + 1) / n]); pts.push([b[top] / 1000, (top + 1) / n]); return pts; }),
-      yfmt: x => (x * 100).toFixed(0) + '% of queries', ytick: x => String(+(x * 100).toFixed(4)), ylabel: 'RQs at or below', yunit: '%', xfmt: x => msf(x), xlabel: 'RQ latency', xunit: 'ms', legend: false, label: 'Range query latency CDF, up to the 99th percentile' });
+      yfmt: x => (x * 100).toFixed(0) + '% of queries', ytick: x => String(+(x * 100).toFixed(4)), ylabel: 'RQs at or below', yunit: '%', xfmt: x => msf(x), xlabel: 'RQ latency', xunit: 'ms', label: 'Range query latency CDF, up to the 99th percentile' });
     lineChart($('#r-read'), Object.assign({ series: series(v => thin(rolling(rqX(v), v.e.rq.read, v.nrq, w), 300)), yfmt: x => fmtN(x) + ' entries', ylabel: 'Entries read per RQ', ykind: 'count', label: `Entries read per range query, rolling mean of ${w} queries` }, common));
     lineChart($('#r-waste'), Object.assign({ series: series(v => { const out = []; let s = 0; const xs = rqX(v); for (let i = 0; i < v.nrq; i++) { s += (v.e.rq.read[i] - v.e.rq.ret[i]) * E; out.push([xs[i], s]); } return thin(out, 300); }), yfmt: fmtB, bytes: true, ylabel: 'Stale data read by RQs', label: 'Stale data read by range queries, cumulative' }, common));
     const samp = (v, fn) => { const s = v.e.samples, pts = []; for (let i = 0; i <= v.si; i++) if (s.op[i] >= L0) pts.push([s.op[i] - L0, fn(s, i)]); if (v.fin && v.e.end) pts.push([work, fn(Object.fromEntries(Object.keys(s).map(f => [f, [v.e.end[f]]])), 0)]); return pts; };
@@ -305,23 +305,15 @@ window.RRReal = (function () {
       return;
     }
     if (!run) { el.className = 'real-note'; el.textContent = V.status || ''; return; }
-    el.className = 'real-note'; el.innerHTML = `RocksDB 8.5 and ${esc(RR.DEMO.name)}${run.label ? ` (${esc(run.label)})` : ''} on ${esc(run.machine ? `${run.machine.os} ${run.machine.cpu || ''}`.trim() : 'this machine')}, run side by side on the same tectonic workload. Each box is an SST file: its width is the file's key range, its height how many entries it holds.`;
+    el.className = 'real-note'; el.innerHTML = `RocksDB 8.5 and ${esc(NAME(run.kinds[1]))}${run.label ? ` (${esc(run.label)})` : ''} on ${esc(run.machine ? `${run.machine.os} ${run.machine.cpu || ''}`.trim() : 'this machine')}, run side by side on the same tectonic workload. Each box is an SST file: its width is the file's key range, its height how many entries it holds.`;
   }
 
   function loop(now) {
-    if (V.playing && V.run && !V.live) {
-      const dt = V.last ? Math.min(100, now - V.last) : 16;
-      const before = V.cur; V.cur = Math.min(V.run.total_ops, V.cur + dt / 1000 * V.rate);
-      const i0 = upto(V.run.rqOps, before), i1 = upto(V.run.rqOps, V.cur);
-      if (i1 > i0) { const q = V.run.rqs[i1 - 1]; V.band = { a: q[1] * K, b: q[2] * K, t: now }; }
-      if (V.cur >= V.run.total_ops) { V.playing = false; stats(true); changed(); }
-    }
-    V.last = now;
-    if ((V.playing || V.live) && now - (V.lastChange || 0) > 500) { V.lastChange = now; changed(); }
+    if (V.live && now - (V.lastChange || 0) > 500) { V.lastChange = now; changed(); }
     if (V.run && host && host.isOpen() && host.mode() === 'real') { draw(now); stats(false); note(); }
     requestAnimationFrame(loop);
   }
 
   function init(h) { host = h; requestAnimationFrame(loop); }
-  return { init, probe, state: S, view: V, settingsOf, tectonicOf, estimate, calibrated, start, stop, reset, play, pause, finish, status, draw, stats, note };
+  return { init, probe, state: S, settingsOf, tectonicOf, estimate, calibrated, start, reset, status, draw, stats, note };
 })();
