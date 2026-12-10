@@ -101,9 +101,9 @@
   const KINDS = {
     rocksdb:     { label: 'RocksDB', short: 'RocksDB', rq: 'none', blurb: 'Leveled LSM baseline: compacts only when a level is full.' },
     succinct:    { label: 'SuccinctKV', short: 'SuccinctKV', rq: 'succinct', blurb: 'Scan-based compaction on saturated levels; partial files kept with valid-range metadata.' },
-    blind:       { label: 'Blind Merge-on-Scan', short: 'Blind MoS', rq: 'blind', blurb: 'Writes every RQ-qualifying entry into the deepest level the query touched.' },
-    fsmos:       { label: 'File-Size-Aware Merge-on-Scan', short: 'FSMoS', rq: 'fsmos', blurb: 'Skips levels with less than half a file in range; one remainder file per run.' },
-    bounded:     { label: 'Bounded-Merge', short: 'Bounded', rq: 'bounded', blurb: 'Algorithm 1: merges levels i..j only if every ratio Te[k]/Te[k+1] is at least ρ.' },
+    blind:       { label: 'Merge-on-Scan', short: 'Merge-on-Scan', rq: 'blind', blurb: 'Writes every RQ-qualifying entry into the deepest level the query touched.' },
+    fsmos:       { label: 'File-Size-Aware Merge-on-Scan', short: 'File-Size-Aware MoS', rq: 'fsmos', blurb: 'Skips levels with less than half a file in range; one remainder file per run.' },
+    bounded:     { label: 'Bounded-Merge', short: 'Bounded-Merge', rq: 'bounded', blurb: 'Algorithm 1: merges levels i..j only if every ratio Te[k]/Te[k+1] is at least ρ.' },
     rangereduce: { label: 'RangeReduce', short: 'RangeReduce', /* the page renames this to the demo name */ rq: 'bounded', renaming: true, slo: true, blurb: 'Bounded-Merge plus Level-Renaming, with an optional latency SLO guard.' },
   };
 
@@ -381,7 +381,10 @@
         estMs = pr.seeks * this.cfg.seekMs + 2 * pr.bytes / (Math.max(this.cfg.readMBps, this.cfg.writeMBps) * 1000);
         if (estMs > this.cfg.sloMs) { sloSkipped = true; merges.length = 0; }
       }
-      return { a, b, per: pr.per, files: pr.seeks, readEntries: readN, results: res.n, wasteEntries: readN - res.n, merges, info, sloSkipped, estMs, sloMs: this.cfg.sloMs };
+      // SuccinctKV: the levels (all but the last) at least succinctSaturation full that the range touches
+      const scan = this.spec.rq !== 'succinct' ? null : this.levels.slice(0, -1).map((l, i) => ({ i, fill: l.size / this.cap(i), hit: pr.per[i].hi > pr.per[i].lo }))
+        .filter(x => x.hit && x.fill >= this.cfg.succinctSaturation);
+      return { a, b, per: pr.per, files: pr.seeks, readEntries: readN, results: res.n, wasteEntries: readN - res.n, merges, info, sloSkipped, estMs, sloMs: this.cfg.sloMs, scan };
     }
     sampleTrace(a, b, pr) {
       // the first few distinct keys in range, with every version found per level

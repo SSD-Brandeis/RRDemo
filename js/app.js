@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const RR = window.RR, S = RR.S;
-  const { $, $$, esc, DEMO, COLORS, ENTRY, fmtB, fmtN, fmtMs, drawTree, wireTreeTips, lineChart, legendHTML } = RR;
+  const { $, $$, esc, DEMO, COLORS, ENTRY, fmtB, fmtN, fmtMs, fmtPct, drawTree, wireTreeTips, lineChart, legendHTML } = RR;
   const LABEL = k => S.KINDS[k].short;
   const sw = k => `<span class="swatch" style="color:${COLORS[k]}"></span>`;
 
@@ -99,18 +99,19 @@
       { name: 'Workload', n: U + R, mix: { upd: U * (1 - p.del), del: U * p.del, rq: R }, sel: p.sel, dist: p.dist, hotFrac: 0.15, hotProb: 0.8, anyKey: p.dist === 'hot' }] };
   }
   const selText = p => $('#w-sel').value === 'other' ? `${+(p.sel * 100).toPrecision(3)}% of the keys` : optText('w-sel');
+  const tuneSum = p => `T = ${p.T}, ρ = ${optText('t-rho')}${p.slo ? `, ${p.slo} ms SLO` : ''}${mode === 'sim' && W.kinds[0] !== 'rocksdb' ? `, vs ${LABEL(W.kinds[0])}` : ''}`;
   function sums() {
     const p = params();
     if (W.preset === 'phases') {
       const mb = W.phases.reduce((t, x) => t + x.mb, 0), err = phasesError();
       $('#hs-work-sum').textContent = `${W.phases.length} phase${W.phases.length === 1 ? '' : 's'}, ${fmtMB(mb)}`;
-      $('#hs-tune-sum').textContent = `T = ${p.T}, ρ = ${optText('t-rho')}${p.slo ? `, ${p.slo} ms SLO` : ''}`;
+      $('#hs-tune-sum').textContent = tuneSum(p);
       const note = $('#w-note'); note.classList.toggle('bad', !!err);
       note.textContent = err || 'Phases run in order, and the operations within a phase are mixed at random. Updates and deletes per key count the keys inserted so far.';
       return;
     }
     $('#hs-work-sum').textContent = `${W.preset === 'custom' ? 'Custom' : PRESETS[W.preset].label}, ${optText('w-size')}`;
-    $('#hs-tune-sum').textContent = `T = ${p.T}, ρ = ${optText('t-rho')}${p.slo ? `, ${p.slo} ms SLO` : ''}`;
+    $('#hs-tune-sum').textContent = tuneSum(p);
     const full = `${optText('w-size')} of data, ${p.upd} update${p.upd === 1 ? '' : 's'} per key${p.del ? `, ${Math.round(p.del * 100)}% deletes` : ''}, ${fmtN(p.rq)} range queries over ${selText(p).replace(' of the keys', '')} of the keys${p.dist === 'hot' ? ', skewed' : ''}.`;
     $('#w-note').textContent = (W.preset === 'custom' ? `Your own mix: ${full}` : PRESETS[W.preset].note) + ' The data is loaded first.';
   }
@@ -188,10 +189,25 @@
   ['t-T', 't-rho', 't-slo'].forEach(id => $('#' + id).addEventListener('change', () => changed(false)));
 
   // ------------------------------------------------------------ 3–5. run it, watch both trees, compare
-  $('#key-live').style.background = `linear-gradient(90deg, ${COLORS.rocksdb} 50%, ${COLORS.rangereduce} 50%)`;
-  $('#twins').innerHTML = W.kinds.map(k => `<div class="twin"><h3><span>${sw(k)}${esc(LABEL(k))}</span><em>levels renamed</em></h3><div class="treebox"><canvas aria-label="${esc(LABEL(k))} LSM-tree"></canvas></div></div>`).join('');
-  $('#w-legend').innerHTML = legendHTML(W.kinds, W.kinds.map(LABEL));
-  $$('#twins canvas').forEach((cv, i) => wireTreeTips(cv, LABEL(W.kinds[i])));
+  // The simulator compares RangeReduce with any engine from the paper; real runs are RocksDB only.
+  const REAL_KINDS = ['rocksdb', 'rangereduce'];
+  const CMP_NOTE = {
+    rocksdb: 'RocksDB compacts only when a level is full. Range queries never write.',
+    succinct: 'SuccinctKV compacts on a range query only in levels at least 80% full: it moves the queried range down one level and keeps the rest of each file.',
+    blind: 'Merge-on-Scan writes everything a range query reads into the deepest level it touched, however little of the range each level holds.',
+    fsmos: 'File-Size-Aware MoS merges only adjacent levels that each hold at least half a file of the range.',
+    bounded: 'Bounded-Merge adds the ρ rule to File-Size-Aware MoS. It is ' + DEMO.name + ' without Level-Renaming and the SLO.',
+  };
+  $('#twins').innerHTML = W.kinds.map(() => `<div class="twin"><h3><span></span><em>levels renamed</em></h3><div class="treebox"><canvas></canvas></div></div>`).join('');
+  $$('#twins canvas').forEach((cv, i) => wireTreeTips(cv, () => LABEL(mode === 'real' ? REAL_KINDS[i] : W.kinds[i])));
+  function labelKinds(kinds) {
+    $$('#twins .twin').forEach((el, i) => { const k = kinds[i]; el.querySelector('h3 span').innerHTML = sw(k) + esc(LABEL(k)); el.querySelector('canvas').setAttribute('aria-label', LABEL(k) + ' LSM-tree'); });
+    $('#key-live').style.background = `linear-gradient(90deg, ${COLORS[kinds[0]]} 50%, ${COLORS[kinds[1]]} 50%)`;
+    $('#w-legend').innerHTML = legendHTML(kinds, kinds.map(LABEL));
+    $('#t-cmp-note').textContent = CMP_NOTE[W.kinds[0]];
+  }
+  labelKinds(W.kinds);
+  $('#t-cmp').addEventListener('change', e => { W.kinds = [e.target.value, 'rangereduce']; labelKinds(W.kinds); changed(false); });
 
   function wReset() {
     const p = params(), spec = specFor(p);
@@ -274,25 +290,47 @@
     const levels = p.per.filter(x => x.files).length, share = p.readEntries ? p.wasteEntries / p.readEntries : 0;
     return `Reads <b>${fmtB(p.readEntries * E)}</b> from ${fmtN(p.files)} file${p.files === 1 ? '' : 's'} in ${levels} level${levels === 1 ? '' : 's'}; <b>${fmtB(p.wasteEntries * E)}</b> of it (${Math.round(share * 100)}%) is stale.`;
   }
+  /** One engine's levels for the range, with the columns its merge rule looks at. */
+  function levelTable(k, p, E) {
+    const inf = p.info, rule = S.KINDS[k].rq, tick = ok => ok ? '<span class="ok">yes</span>' : '<span class="no">no</span>';
+    const inMerge = i => rule === 'succinct' ? p.scan.some(x => x.i === i) : p.merges.some(m => i >= m.i && i <= m.j);
+    const cols = [['Level', i => lv(i)], ['Range in level, from file metadata', i => fmtB(inf.te[i] * E)]];
+    if (rule === 'succinct') {
+      const e = W.engines[W.kinds.indexOf(k)], sat = e.cfg.succinctSaturation;
+      cols.push(['How full the level is', i => i < e.levels.length - 1 ? fmtPct(e.levels[i].size / e.cap(i)) : 'last level'], [`At least ${Math.round(sat * 100)}% full`, i => i < e.levels.length - 1 ? tick(e.levels[i].size >= sat * e.cap(i)) : '–']);
+    }
+    if (rule === 'fsmos' || rule === 'bounded') cols.push([`At least half a file (${fmtB(inf.half * E)})`, i => tick(inf.pass[i])]);
+    if (rule === 'bounded') cols.push(['Share of next level, at least ρ', i => i < inf.ratio.length ? `${isFinite(inf.ratio[i]) ? inf.ratio[i].toFixed(2) : '∞'} ${inf.ratioOk[i] ? '≥' : '<'} ${inf.rho.toFixed(2)} ${tick(inf.ratioOk[i])}` : '–']);
+    return `<table class="xq-table"><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${inf.te.map((_, i) => `<tr class="${inMerge(i) ? 'in' : ''}">${cols.map(c => `<td>${c[1](i)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  }
+  /** What one engine will do with the range, in one sentence. */
+  function verdictFor(k, p) {
+    const rule = S.KINDS[k].rq, nz = p.info.te.filter(x => x > 0).length;
+    if (rule === 'none') return 'Never merges on a read: the merged result is thrown away, so the next query reads the same stale data.';
+    if (rule === 'succinct') return p.scan.length ? `Will move the range out of ${p.scan.map(x => lv(x.i)).join(' and ')} into the level below, keeping the rest of each file.` : "Won't merge: no level the range touches is at least 80% full.";
+    if (rule === 'bounded') return verdict(p);
+    if (p.merges.length) {
+      const list = p.merges.map(m => `${lv(m.i)}–${lv(m.j)} into ${lv(m.j)}`).join(' and ');
+      return rule === 'blind' ? `Will merge ${list}, writing every entry of the range there, even from levels that hold only a sliver of it.` : `Will merge ${list}, dropping the stale versions it reads.`;
+    }
+    if (nz < 2) return "Won't merge: the range lives in one level only, so there is nothing to merge.";
+    return "Won't merge: no two adjacent levels each hold half a file of this range.";
+  }
   function xqRender() {
     const box = $('#xq'); if (!box) return;
     const body = $('#xq-body'); $('#xq-run').disabled = !W.xsel;
     if (!W.engines || !W.xsel) { body.innerHTML = '<p class="xq-empty">Pick a range to see what each engine would do.</p>'; return; }
-    const { a, b } = W.xsel, [rocks, rr] = W.engines, E = rocks.E;
-    const pR = rocks.peek(a, b), pX = rr.peek(a, b), inf = pX.info, ch = pX.merges[0];
-    const tick = ok => ok ? '<span class="ok">yes</span>' : '<span class="no">no</span>';
-    const rows = inf.te.map((t, i) => {
-      const inMerge = ch && i >= ch.i && i <= ch.j;
-      const ratio = i < inf.ratio.length ? `${isFinite(inf.ratio[i]) ? inf.ratio[i].toFixed(2) : '∞'} ${inf.ratioOk[i] ? '≥' : '<'} ${inf.rho.toFixed(2)}` : '–';
-      return `<tr class="${inMerge ? 'in' : ''}"><td>${lv(i)}</td><td>${fmtB(t * E)}</td><td>${tick(inf.pass[i])}</td><td>${i < inf.ratio.length ? `${ratio} ${tick(inf.ratioOk[i])}` : '–'}</td></tr>`;
-    }).join('');
+    const { a, b } = W.xsel, E = W.engines[0].E;
+    const peeks = W.engines.map(e => e.peek(a, b));
     const last = W.xlast;
-    const lastHTML = last ? `<p class="xq-last"><b>Last query, keys ${pct(last.a)}% to ${pct(last.b + 1)}%:</b> ${esc(LABEL('rocksdb'))} read ${fmtB(last.res[0].readEntries * E)} (${fmtB(last.res[0].wasteEntries * E)} stale). ${esc(DEMO.name)} read ${fmtB(last.res[1].readEntries * E)} (${fmtB(last.res[1].wasteEntries * E)} stale)${last.res[1].merges.length ? ` and wrote ${fmtB(last.res[1].wEntries * E)} to ${lv(last.res[1].merges[0].j)}` : ''}.</p>` : '';
-    body.innerHTML = lastHTML + `<div class="xq-cols">
-      <div class="xq-col"><h5>${sw('rocksdb')}${esc(LABEL('rocksdb'))}</h5><p>${readLine(pR, E)}</p><p class="xq-verdict">Never merges on a read: the merged result is thrown away, so the next query reads the same stale data.</p></div>
-      <div class="xq-col"><h5>${sw('rangereduce')}${esc(LABEL('rangereduce'))}</h5><p>${readLine(pX, E)}</p>
-        <table class="xq-table"><thead><tr><th>Level</th><th>Range in level, from file metadata</th><th>At least half a file (${fmtB(inf.half * E)})</th><th>Share of next level, at least ρ</th></tr></thead><tbody>${rows}</tbody></table>
-        <p class="xq-verdict">${esc(verdict(pX))}</p></div>
+    const lastOne = (k, r) => {
+      const to = [...new Set(r.merges.map(m => m.j))].filter(j => j >= 0).map(lv).join(' and ');
+      return `${esc(LABEL(k))} read ${fmtB(r.readEntries * E)} (${fmtB(r.wasteEntries * E)} stale)${r.wEntries ? ` and wrote ${fmtB(r.wEntries * E)}${to ? ' to ' + to : ''}` : ''}.`;
+    };
+    const lastHTML = last ? `<p class="xq-last"><b>Last query, keys ${pct(last.a)}% to ${pct(last.b + 1)}%:</b> ${last.kinds.map((k, i) => lastOne(k, last.res[i])).join(' ')}</p>` : '';
+    body.innerHTML = lastHTML + `<div class="xq-cols">${W.kinds.map((k, i) => `
+      <div class="xq-col"><h5>${sw(k)}${esc(LABEL(k))}</h5><p>${readLine(peeks[i], E)}</p>${S.KINDS[k].rq === 'none' ? '' : levelTable(k, peeks[i], E)}
+        <p class="xq-verdict">${esc(verdictFor(k, peeks[i]))}</p></div>`).join('')}
     </div>`;
   }
   $('#xq-run').addEventListener('click', () => {
@@ -300,7 +338,7 @@
     if (W.playing) wPause();
     const { a, b } = W.xsel;
     const res = W.engines.map(e => e.rq(a, b));
-    W.xlast = { a, b, res };
+    W.xlast = { a, b, res, kinds: W.kinds.slice() };
     drain(); wDraw(performance.now()); wStats(true); xqRender();
   });
 
@@ -370,6 +408,7 @@
     $$('.real-only').forEach(el => { el.hidden = m !== 'real'; });
     $$('#pane-res .twins, #pane-res .res-cards, #pane-res .chart-legend, #pane-res .restool').forEach(x => { x.hidden = false; });
     $$('#twins .twin em').forEach(e => e.classList.remove('on'));
+    labelKinds(m === 'real' ? REAL_KINDS : W.kinds);
     if (openPane === 'res') setPane(null);
     Real.reset(); wReset(); setTab('wl'); sums(); modeStatus(); stepState();
     if (m === 'real') refreshReal();

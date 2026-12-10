@@ -164,10 +164,12 @@
 
     <div class="pane" id="pane-tune" hidden>
       <div class="igs">
+        <label class="ig sim-only"><span>Compare with</span><select id="t-cmp"><option value="rocksdb" selected>RocksDB</option><option value="succinct">SuccinctKV</option><option value="blind">Merge-on-Scan</option><option value="fsmos">File-Size-Aware MoS</option><option value="bounded">Bounded-Merge</option></select></label>
         <label class="ig"><span>Size ratio <i>T</i></span><select id="t-T"><option>4</option><option selected>6</option><option>8</option><option>10</option></select></label>
         <label class="ig"><span>RangeReduceRatio <i>&rho;</i></span><select id="t-rho"><option value="0.25">1/(4T)</option><option value="0.5">1/(2T)</option><option value="1" selected>1/T</option><option value="2">2/T</option></select></label>
         <label class="ig sim-only"><span>Latency SLO</span><select id="t-slo"><option value="0" selected>off</option><option value="20">20 ms</option><option value="40">40 ms</option><option value="80">80 ms</option></select></label>
       </div>
+      <p class="help sim-only" id="t-cmp-note"></p>
       <p class="help sim-only">Buffer and files are 4 MB and entries 128 B, as in the paper. With an SLO, <span data-name>RangeReduce</span> skips any merge it estimates would push a query past the limit.</p>
       <p class="help real-only" hidden>Buffer and files are 4 MB and entries 128 B, as in the paper. <span data-name>RangeReduce</span> merges on a range query when every pair of levels it would merge holds at least &rho; as much of the range as the level below, and each holds at least half a file of it.</p>
     </div>
@@ -190,7 +192,7 @@
       <ol class="xq-steps tab-xq sim-only" id="xq">
         <li><span class="num">1</span><div><b>Pick keys</b><p>Drag across either tree, or type a range as a share of the keys.</p>
           <p class="xq-keys"><input type="number" id="xq-a" min="0" max="100" step="0.5" inputmode="decimal" aria-label="Range start, percent of the key space"><span>% to</span><input type="number" id="xq-b" min="0" max="100" step="0.5" inputmode="decimal" aria-label="Range end, percent of the key space"><span>%</span></p></div></li>
-        <li><span class="num">2</span><div><b>Check</b><p>See below what each engine would read, and whether <span data-name>RangeReduce</span> merges. Nothing changes yet.</p></div></li>
+        <li><span class="num">2</span><div><b>Check</b><p>See below what each engine would read, and whether it merges. Nothing changes yet.</p></div></li>
         <li><span class="num">3</span><div><b>Run it</b><p>Both engines answer the query and the trees update. Run it again to see what the next query costs.</p>
           <button type="button" class="btn xq-run" id="xq-run" disabled>Run this query</button></div></li>
       </ol>

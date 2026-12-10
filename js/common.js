@@ -11,9 +11,9 @@ window.RR = (function () {
   document.title = DEMO.name + ': Query-Driven LSM Compactions';
 
   // ---- Engine styles, taken from the paper's plotter/plotstyles.py
-  const COLORS = { rocksdb: '#808080', succinct: '#0077ff', rangereduce: '#ff1744' };
-  const DASH = { rocksdb: '', succinct: '8 3 2 3', rangereduce: '9 3' };
-  const MARK = { rocksdb: 'tri', succinct: 'sq', rangereduce: 'circ' };
+  const COLORS = { rocksdb: '#808080', succinct: '#0077ff', blind: '#9c27b0', fsmos: '#ff7f0e', bounded: '#00c853', rangereduce: '#ff1744' };
+  const DASH = { rocksdb: '', succinct: '8 3 2 3', blind: '2 3', fsmos: '6 3', bounded: '10 3 2 3 2 3', rangereduce: '9 3' };
+  const MARK = { rocksdb: 'tri', succinct: 'sq', blind: 'tridown', fsmos: 'plus', bounded: 'x', rangereduce: 'circ' };
   const SERIF = '"Libertinus Serif", "Linux Libertine O", Georgia, serif';
   const ENTRY = S.DEFAULT_CFG.kvPerEntry * S.DEFAULT_CFG.kvBytes;
   const $ = (s, r) => (r || document).querySelector(s);
@@ -99,7 +99,8 @@ window.RR = (function () {
       const h = fileAt(cv, ev); if (!h) { hideTip(); return; }
       if (cv._geo.tipFn) { showTip(cv._geo.tipFn(h), ev.clientX, ev.clientY); return; }
       const f = h.f, st = f.stale + f.tomb + f.ghost; const K = cv._geo.K;
-      showTip(`${label ? label + '\n' : ''}Level ${h.level + 1}, keys ${keyPct(f.min, K)} to ${keyPct(f.max + 1, K)}\n${fmtB(f.n * ENTRY)} on disk${st ? `, ${fmtPct(st / f.n)} stale` : ''}${f.tag === 'q' ? '\nWritten by a range query' : ''}`, ev.clientX, ev.clientY);
+      const lab = typeof label === 'function' ? label() : label;
+      showTip(`${lab ? lab + '\n' : ''}Level ${h.level + 1}, keys ${keyPct(f.min, K)} to ${keyPct(f.max + 1, K)}\n${fmtB(f.n * ENTRY)} on disk${st ? `, ${fmtPct(st / f.n)} stale` : ''}${f.tag === 'q' ? '\nWritten by a range query' : ''}`, ev.clientX, ev.clientY);
     });
     cv.addEventListener('pointerleave', hideTip);
   }
@@ -109,6 +110,9 @@ window.RR = (function () {
   function marker(kind, x, y, color) {
     const s = 4.5;
     if (kind === 'tri') return `<path d="M${x} ${y - s - 1}L${x + s + 1} ${y + s}L${x - s - 1} ${y + s}Z" fill="#fff" stroke="${color}" stroke-width="1.5"/>`;
+    if (kind === 'tridown') return `<path d="M${x} ${y + s + 1}L${x + s + 1} ${y - s}L${x - s - 1} ${y - s}Z" fill="#fff" stroke="${color}" stroke-width="1.5"/>`;
+    if (kind === 'plus') return `<path d="M${x - s - 1} ${y}H${x + s + 1}M${x} ${y - s - 1}V${y + s + 1}" stroke="${color}" stroke-width="2"/>`;
+    if (kind === 'x') return `<path d="M${x - s} ${y - s}L${x + s} ${y + s}M${x + s} ${y - s}L${x - s} ${y + s}" stroke="${color}" stroke-width="2"/>`;
     if (kind === 'sq') return `<rect x="${x - s}" y="${y - s}" width="${2 * s}" height="${2 * s}" fill="#fff" stroke="${color}" stroke-width="1.5"/>`;
     return `<circle cx="${x}" cy="${y}" r="${s}" fill="#fff" stroke="${color}" stroke-width="1.5"/>`;
   }
